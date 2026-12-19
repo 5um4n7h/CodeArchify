@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: CodeArchify
+
+  neo4j:
+    uri: ${NEO4J_URI:neo4j+s://9f622b18.databases.neo4j.io}
+    authentication:
+      username: ${NEO4J_USERNAME:9f622b18}
+      password: ${NEO4J_PASSWORD}
+
+  data:
+    neo4j:
+      database: ${NEO4J_DATABASE:9f622b18}
+
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 25MB
