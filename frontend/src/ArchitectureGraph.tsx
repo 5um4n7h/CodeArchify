@@ -181,7 +181,11 @@ export default function ArchitectureGraph({
     async function expandNode(node: Node<GraphNodeData>) {
         if (expandedIds.current.has(node.id)) return;
 
-        if (node.data.kind !== "PACKAGE" && node.data.kind !== "TYPE") {
+        if (
+            node.data.kind !== "PACKAGE" &&
+            node.data.kind !== "TYPE" &&
+            node.data.kind !== "METHOD"
+        ) {
             return;
         }
 

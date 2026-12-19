@@ -6,10 +6,13 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
 import org.springframework.stereotype.Component;
+import com.codearchify.dto.ParsedParameter;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
+
+import com.github.javaparser.ast.NodeList;
 
 @Component
 public class JavaSourceExtractor {
@@ -50,28 +53,26 @@ public class JavaSourceExtractor {
 
         for (BodyDeclaration<?> member : type.getMembers()) {
             if (member instanceof MethodDeclaration method) {
-                String parameterTypes = method.getParameters().stream()
-                        .map(parameter -> parameter.getType().asString())
-                        .collect(Collectors.joining(", "));
+                List<ParsedParameter> parameters = extractParameters(method.getParameters());
 
                 methods.add(new ParsedMethod(
                         method.getNameAsString(),
                         "METHOD",
-                        method.getNameAsString() + "(" + parameterTypes + ")",
-                        method.getType().asString(),
+                        method.getNameAsString() + "(" + parameterTypeSignature(parameters) + ")",
+                        method.getTypeAsString(),
+                        parameters,
                         lineOf(method),
                         endLineOf(method)
                 ));
             } else if (member instanceof ConstructorDeclaration constructor) {
-                String parameterTypes = constructor.getParameters().stream()
-                        .map(parameter -> parameter.getType().asString())
-                        .collect(Collectors.joining(", "));
+                List<ParsedParameter> parameters = extractParameters(constructor.getParameters());
 
                 methods.add(new ParsedMethod(
                         constructor.getNameAsString(),
                         "CONSTRUCTOR",
-                        constructor.getNameAsString() + "(" + parameterTypes + ")",
+                        constructor.getNameAsString() + "(" + parameterTypeSignature(parameters) + ")",
                         "",
+                        parameters,
                         lineOf(constructor),
                         endLineOf(constructor)
                 ));
@@ -119,5 +120,21 @@ public class JavaSourceExtractor {
 
     private int endLineOf(Node node) {
         return node.getEnd().map(position -> position.line).orElse(-1);
+    }
+
+    private List<ParsedParameter> extractParameters(NodeList<Parameter> parameters) {
+        return parameters.stream()
+                .map(parameter -> new ParsedParameter(
+                        parameter.getNameAsString(),
+                        parameter.getTypeAsString(),
+                        parameter.isVarArgs()
+                ))
+                .toList();
+    }
+
+    private String parameterTypeSignature(List<ParsedParameter> parameters) {
+        return parameters.stream()
+                .map(parameter -> parameter.type() + (parameter.varArgs() ? "..." : ""))
+                .collect(Collectors.joining(", "));
     }
 }

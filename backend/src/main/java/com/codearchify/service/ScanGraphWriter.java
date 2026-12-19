@@ -16,14 +16,14 @@ public class ScanGraphWriter {
 
     public void createScan(String projectId, String scanId) {
         neo4jClient.query("""
-                MATCH (p:Project {projectId: $projectId})
-                CREATE (p)-[:HAS_SCAN]->(s:Scan {
-                    scanId: $scanId,
-                    status: 'RUNNING',
-                    startedAt: datetime(),
-                    analysisVersion: 'mvp-1'
-                })
-                """)
+                        MATCH (p:Project {projectId: $projectId})
+                        CREATE (p)-[:HAS_SCAN]->(s:Scan {
+                            scanId: $scanId,
+                            status: 'RUNNING',
+                            startedAt: datetime(),
+                            analysisVersion: 'mvp-1'
+                        })
+                        """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .run();
@@ -38,19 +38,19 @@ public class ScanGraphWriter {
         String typeId = projectId + ":" + scanId + ":type:" + type.qualifiedName();
 
         neo4jClient.query("""
-                MATCH (s:Scan {scanId: $scanId})
-                MERGE (s)-[:HAS_PACKAGE]->(p:Package {packageId: $packageId})
-                SET p.name = $packageName,
-                    p.qualifiedName = $packageName
-
-                MERGE (p)-[:CONTAINS]->(t:Type {typeId: $typeId})
-                SET t.name = $typeName,
-                    t.qualifiedName = $qualifiedName,
-                    t.kind = $kind,
-                    t.filePath = $filePath,
-                    t.startLine = $startLine,
-                    t.endLine = $endLine
-                """)
+                        MATCH (s:Scan {scanId: $scanId})
+                        MERGE (s)-[:HAS_PACKAGE]->(p:Package {packageId: $packageId})
+                        SET p.name = $packageName,
+                            p.qualifiedName = $packageName
+                        
+                        MERGE (p)-[:CONTAINS]->(t:Type {typeId: $typeId})
+                        SET t.name = $typeName,
+                            t.qualifiedName = $qualifiedName,
+                            t.kind = $kind,
+                            t.filePath = $filePath,
+                            t.startLine = $startLine,
+                            t.endLine = $endLine
+                        """)
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("packageId")
                 .bind(packageName).to("packageName")
@@ -72,15 +72,17 @@ public class ScanGraphWriter {
         String methodId = typeId + ":method:" + method.signature();
 
         neo4jClient.query("""
-                MATCH (t:Type {typeId: $typeId})
-                MERGE (t)-[:DECLARES]->(m:Method {methodId: $methodId})
-                SET m.name = $name,
-                    m.kind = $kind,
-                    m.signature = $signature,
-                    m.returnType = $returnType,
-                    m.startLine = $startLine,
-                    m.endLine = $endLine
-                """)
+                                        MATCH (t:Type {typeId: $typeId})
+                                        MERGE (t)-[:DECLARES]->(m:Method {methodId: $methodId})
+                                        SET m.name = $name,
+                                            m.kind = $kind,
+                                            m.signature = $signature,
+                                            m.returnType = $returnType,
+                                            m.startLine = $startLine,
+                                            m.endLine = $endLine,
+                                            m.parameterNames = $parameterNames,
+                                            m.parameterTypes = $parameterTypes
+                        """)
                 .bind(typeId).to("typeId")
                 .bind(methodId).to("methodId")
                 .bind(method.name()).to("name")
@@ -89,16 +91,20 @@ public class ScanGraphWriter {
                 .bind(method.returnType()).to("returnType")
                 .bind(method.startLine()).to("startLine")
                 .bind(method.endLine()).to("endLine")
+                .bind(method.parameters().stream().map(p -> p.name()).toList())
+                .to("parameterNames")
+                .bind(method.parameters().stream().map(p -> p.type()).toList())
+                .to("parameterTypes")
                 .run();
     }
 
     public void completeScan(String scanId, int parsedFileCount) {
         neo4jClient.query("""
-                MATCH (s:Scan {scanId: $scanId})
-                SET s.status = 'COMPLETED',
-                    s.completedAt = datetime(),
-                    s.parsedFileCount = $parsedFileCount
-                """)
+                        MATCH (s:Scan {scanId: $scanId})
+                        SET s.status = 'COMPLETED',
+                            s.completedAt = datetime(),
+                            s.parsedFileCount = $parsedFileCount
+                        """)
                 .bind(scanId).to("scanId")
                 .bind(parsedFileCount).to("parsedFileCount")
                 .run();
@@ -106,11 +112,11 @@ public class ScanGraphWriter {
 
     public void failScan(String scanId, String errorMessage) {
         neo4jClient.query("""
-                MATCH (s:Scan {scanId: $scanId})
-                SET s.status = 'FAILED',
-                    s.completedAt = datetime(),
-                    s.errorMessage = $errorMessage
-                """)
+                        MATCH (s:Scan {scanId: $scanId})
+                        SET s.status = 'FAILED',
+                            s.completedAt = datetime(),
+                            s.errorMessage = $errorMessage
+                        """)
                 .bind(scanId).to("scanId")
                 .bind(errorMessage).to("errorMessage")
                 .run();

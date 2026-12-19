@@ -28,16 +28,16 @@ public class ScanGraphQueryService {
      */
     public GraphResponse getInitialGraph(String projectId, String scanId) {
         Collection<Map<String, Object>> rows = neo4jClient.query("""
-                MATCH (project:Project {projectId: $projectId})
-                      -[:HAS_SCAN]->
-                      (scan:Scan {scanId: $scanId})
-                WHERE scan.status = 'COMPLETED'
-                OPTIONAL MATCH (scan)-[:HAS_PACKAGE]->(pkg:Package)
-                RETURN project.name AS projectName,
-                       pkg.packageId AS packageId,
-                       pkg.name AS packageName
-                ORDER BY packageName
-                """)
+                        MATCH (project:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->
+                              (scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        OPTIONAL MATCH (scan)-[:HAS_PACKAGE]->(pkg:Package)
+                        RETURN project.name AS projectName,
+                               pkg.packageId AS packageId,
+                               pkg.name AS packageName
+                        ORDER BY packageName
+                        """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
@@ -102,9 +102,10 @@ public class ScanGraphQueryService {
         return switch (kind.toUpperCase(Locale.ROOT)) {
             case "PACKAGE" -> getPackageTypes(projectId, scanId, nodeId);
             case "TYPE" -> getTypeMethods(projectId, scanId, nodeId);
+            case "METHOD" -> getMethodDetails(projectId, scanId, nodeId);
             default -> throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Expandable kinds are PACKAGE and TYPE"
+                    "Expandable kinds are PACKAGE, TYPE, and METHOD"
             );
         };
     }
@@ -115,19 +116,19 @@ public class ScanGraphQueryService {
             String packageId
     ) {
         Collection<Map<String, Object>> rows = neo4jClient.query("""
-                MATCH (project:Project {projectId: $projectId})
-                      -[:HAS_SCAN]->
-                      (scan:Scan {scanId: $scanId})
-                WHERE scan.status = 'COMPLETED'
-                MATCH (scan)-[:HAS_PACKAGE]->
-                      (pkg:Package {packageId: $nodeId})
-                OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
-                RETURN pkg.packageId AS parentId,
-                       type.typeId AS childId,
-                       type.name AS childName,
-                       type.kind AS childKind
-                ORDER BY childName
-                """)
+                        MATCH (project:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->
+                              (scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        MATCH (scan)-[:HAS_PACKAGE]->
+                              (pkg:Package {packageId: $nodeId})
+                        OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
+                        RETURN pkg.packageId AS parentId,
+                               type.typeId AS childId,
+                               type.name AS childName,
+                               type.kind AS childKind
+                        ORDER BY childName
+                        """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("nodeId")
@@ -179,21 +180,21 @@ public class ScanGraphQueryService {
             String typeId
     ) {
         Collection<Map<String, Object>> rows = neo4jClient.query("""
-                MATCH (project:Project {projectId: $projectId})
-                      -[:HAS_SCAN]->
-                      (scan:Scan {scanId: $scanId})
-                WHERE scan.status = 'COMPLETED'
-                MATCH (scan)-[:HAS_PACKAGE]->(:Package)
-                      -[:CONTAINS]->
-                      (type:Type {typeId: $nodeId})
-                OPTIONAL MATCH (type)-[:DECLARES]->(method:Method)
-                RETURN type.typeId AS parentId,
-                       method.methodId AS childId,
-                       method.name AS childName,
-                       method.kind AS childKind,
-                       method.signature AS signature
-                ORDER BY childName, signature
-                """)
+                        MATCH (project:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->
+                              (scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        MATCH (scan)-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->
+                              (type:Type {typeId: $nodeId})
+                        OPTIONAL MATCH (type)-[:DECLARES]->(method:Method)
+                        RETURN type.typeId AS parentId,
+                               method.methodId AS childId,
+                               method.name AS childName,
+                               method.kind AS childKind,
+                               method.signature AS signature
+                        ORDER BY childName, signature
+                        """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .bind(typeId).to("nodeId")
@@ -248,5 +249,96 @@ public class ScanGraphQueryService {
 
     private ResponseStatusException notFound(String message) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
+    }
+
+    private GraphResponse getMethodDetails(
+            String projectId,
+            String scanId,
+            String methodId
+    ) {
+        Map<String, Object> row = neo4jClient.query("""
+                        MATCH (project:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->
+                              (scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        MATCH (scan)-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(:Type)
+                              -[:DECLARES]->
+                              (method:Method {methodId: $nodeId})
+                        RETURN method.methodId AS methodId,
+                               method.kind AS methodKind,
+                               method.parameterNames AS parameterNames,
+                               method.parameterTypes AS parameterTypes,
+                               method.returnType AS returnType
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(methodId).to("nodeId")
+                .fetch()
+                .one()
+                .orElseThrow(() -> notFound("Method not found in this scan"));
+
+        Object namesValue = row.get("parameterNames");
+        Object typesValue = row.get("parameterTypes");
+
+        List<?> names = namesValue instanceof List<?> list ? list : List.of();
+        List<?> types = typesValue instanceof List<?> list ? list : List.of();
+
+        List<GraphNode> nodes = new ArrayList<>();
+        List<GraphEdge> edges = new ArrayList<>();
+
+        int parameterCount = Math.max(names.size(), types.size());
+
+        for (int i = 0; i < parameterCount; i++) {
+            String name = i < names.size()
+                    ? stringValue(names.get(i))
+                    : "arg" + (i + 1);
+
+            String type = i < types.size()
+                    ? stringValue(types.get(i))
+                    : "unknown";
+
+            String parameterId = methodId + "::parameter::" + i;
+
+            nodes.add(new GraphNode(
+                    parameterId,
+                    name + ": " + type,
+                    "PARAMETER",
+                    true
+            ));
+
+            edges.add(new GraphEdge(
+                    methodId + "->" + parameterId,
+                    methodId,
+                    parameterId,
+                    "INPUT"
+            ));
+        }
+
+        String methodKind = stringValue(row.get("methodKind"));
+        String returnType = stringValue(row.get("returnType"));
+
+        // Constructors do not have a return type. Ordinary void methods do.
+        if (!"CONSTRUCTOR".equals(methodKind)
+                && returnType != null
+                && !returnType.isBlank()) {
+            String returnId = methodId + "::return";
+
+            nodes.add(new GraphNode(
+                    returnId,
+                    "returns: " + returnType,
+                    "RETURN_TYPE",
+                    true
+            ));
+
+            edges.add(new GraphEdge(
+                    methodId + "->" + returnId,
+                    methodId,
+                    returnId,
+                    "OUTPUT"
+            ));
+        }
+
+        return new GraphResponse(nodes, edges);
     }
 }
