@@ -3,9 +3,11 @@ import {
     Background,
     Controls,
     ReactFlow,
+    useReactFlow,
     type Edge,
     type Node,
 } from "@xyflow/react";
+import dagre from "@dagrejs/dagre";
 import "@xyflow/react/dist/style.css";
 
 type GraphNodeData = {
@@ -29,10 +31,102 @@ type GraphResponse = {
     }[];
 };
 
+type GraphState = {
+    nodes: Node<GraphNodeData>[];
+    edges: Edge[];
+};
+
+const NODE_WIDTH = 220;
+const NODE_HEIGHT = 64;
+
 async function getGraph(url: string): Promise<GraphResponse> {
     const response = await fetch(url);
-    if (!response.ok) throw new Error(await response.text());
-    return response.json();
+
+    if (!response.ok) {
+        throw new Error(await response.text());
+    }
+
+    return (await response.json()) as GraphResponse;
+}
+
+function toFlowNode(node: GraphResponse["nodes"][number]): Node<GraphNodeData> {
+    return {
+        id: node.id,
+        className: `graph-node graph-node-${node.kind.toLowerCase()}`,
+        position: {x: 0, y: 0},
+        data: {
+            label: node.label,
+            kind: node.kind,
+            expanded: node.expanded,
+        },
+    };
+}
+
+function toFlowEdge(edge: GraphResponse["edges"][number]): Edge {
+    return {
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        type: "smoothstep",
+        label: edge.label,
+    };
+}
+
+function layoutGraph(nodes: Node<GraphNodeData>[], edges: Edge[]): GraphState {
+    const graph = new dagre.graphlib.Graph();
+
+    graph.setDefaultEdgeLabel(() => ({}));
+    graph.setGraph({
+        rankdir: "LR",
+        nodesep: 60,
+        ranksep: 140,
+        edgesep: 40,
+        marginx: 30,
+        marginy: 30,
+    });
+
+    for (const node of nodes) {
+        graph.setNode(node.id, {
+            width: NODE_WIDTH,
+            height: NODE_HEIGHT,
+        });
+    }
+
+    for (const edge of edges) {
+        graph.setEdge(edge.source, edge.target);
+    }
+
+    dagre.layout(graph);
+
+    const positionedNodes = nodes.map((node) => {
+        const position = graph.node(node.id);
+
+        return {
+            ...node,
+            position: {
+                x: position.x - NODE_WIDTH / 2,
+                y: position.y - NODE_HEIGHT / 2,
+            },
+        };
+    });
+
+    return {nodes: positionedNodes, edges};
+}
+
+/** Refit the view when expansion adds nodes or edges. */
+function FitGraph({nodeCount, edgeCount}: {
+    nodeCount: number;
+    edgeCount: number;
+}) {
+    const {fitView} = useReactFlow();
+
+    useEffect(() => {
+        if (nodeCount > 0) {
+            void fitView({duration: 250, padding: 0.2});
+        }
+    }, [nodeCount, edgeCount, fitView]);
+
+    return null;
 }
 
 export default function ArchitectureGraph({
@@ -42,8 +136,10 @@ export default function ArchitectureGraph({
     projectId: string;
     scanId: string;
 }) {
-    const [nodes, setNodes] = useState<Node<GraphNodeData>[]>([]);
-    const [edges, setEdges] = useState<Edge[]>([]);
+    const [graphState, setGraphState] = useState<GraphState>({
+        nodes: [],
+        edges: [],
+    });
     const [error, setError] = useState("");
     const expandedIds = useRef(new Set<string>());
 
@@ -54,36 +150,19 @@ export default function ArchitectureGraph({
     useEffect(() => {
         let cancelled = false;
 
-        async function load() {
+        async function loadInitialGraph() {
             try {
                 setError("");
                 expandedIds.current.clear();
 
-                const graph = await getGraph(baseUrl);
+                const result = await getGraph(baseUrl);
                 if (cancelled) return;
 
-                setNodes(
-                    graph.nodes.map((node, index) => ({
-                        id: node.id,
-                        className: `graph-node graph-node-${node.kind.toLowerCase()}`,
-                        position:
-                            node.kind === "PROJECT"
-                                ? {x: 40, y: 120}
-                                : {x: 340, y: 40 + index * 130},
-                        data: {
-                            label: node.label,
-                            kind: node.kind,
-                            expanded: node.expanded,
-                        },
-                    })),
-                );
-
-                setEdges(
-                    graph.edges.map((edge) => ({
-                        ...edge,
-                        type: "smoothstep",
-                        label: edge.label,
-                    })),
+                setGraphState(
+                    layoutGraph(
+                        result.nodes.map(toFlowNode),
+                        result.edges.map(toFlowEdge),
+                    ),
                 );
             } catch (e) {
                 if (!cancelled) {
@@ -92,7 +171,8 @@ export default function ArchitectureGraph({
             }
         }
 
-        void load();
+        void loadInitialGraph();
+
         return () => {
             cancelled = true;
         };
@@ -100,7 +180,10 @@ export default function ArchitectureGraph({
 
     async function expandNode(node: Node<GraphNodeData>) {
         if (expandedIds.current.has(node.id)) return;
-        if (node.data.kind !== "PACKAGE" && node.data.kind !== "TYPE") return;
+
+        if (node.data.kind !== "PACKAGE" && node.data.kind !== "TYPE") {
+            return;
+        }
 
         expandedIds.current.add(node.id);
         setError("");
@@ -110,44 +193,32 @@ export default function ArchitectureGraph({
                 `${baseUrl}/nodes/${encodeURIComponent(node.data.kind)}` +
                 `/${encodeURIComponent(node.id)}/children`;
 
-            const graph = await getGraph(url);
+            const result = await getGraph(url);
 
-            setNodes((current) => {
-                const existingIds = new Set(current.map((item) => item.id));
-                const additions = graph.nodes
-                    .filter((child) => !existingIds.has(child.id))
-                    .map((child, index) => ({
-                        id: child.id,
-                        className: `graph-node graph-node-${child.kind.toLowerCase()}`,
-                        position: {
-                            x: node.position.x + 300,
-                            y: node.position.y + index * 110,
-                        },
-                        data: {
-                            label: child.label,
-                            kind: child.kind,
-                            expanded: child.expanded,
-                        },
-                    }));
+            setGraphState((current) => {
+                const knownNodeIds = new Set(current.nodes.map((item) => item.id));
 
-                return current.map((item) =>
-                    item.id === node.id
-                        ? {...item, data: {...item.data, expanded: true}}
-                        : item,
-                ).concat(additions);
-            });
+                const addedNodes = result.nodes
+                    .filter((child) => !knownNodeIds.has(child.id))
+                    .map(toFlowNode);
 
-            setEdges((current) => {
-                const existingIds = new Set(current.map((edge) => edge.id));
-                const additions = graph.edges
-                    .filter((edge) => !existingIds.has(edge.id))
-                    .map((edge) => ({
-                        ...edge,
-                        type: "smoothstep" as const,
-                        label: edge.label,
-                    }));
+                const mergedNodes = current.nodes
+                    .map((item) =>
+                        item.id === node.id
+                            ? {...item, data: {...item.data, expanded: true}}
+                            : item,
+                    )
+                    .concat(addedNodes);
 
-                return [...current, ...additions];
+                const knownEdgeIds = new Set(current.edges.map((edge) => edge.id));
+
+                const addedEdges = result.edges
+                    .filter((edge) => !knownEdgeIds.has(edge.id))
+                    .map(toFlowEdge);
+
+                const mergedEdges = [...current.edges, ...addedEdges];
+
+                return layoutGraph(mergedNodes, mergedEdges);
             });
         } catch (e) {
             expandedIds.current.delete(node.id);
@@ -161,13 +232,17 @@ export default function ArchitectureGraph({
 
             <div style={{height: "70vh", border: "1px solid #d8dee8"}}>
                 <ReactFlow
-                    nodes={nodes}
-                    edges={edges}
+                    nodes={graphState.nodes}
+                    edges={graphState.edges}
                     onNodeClick={(_, node) => void expandNode(node)}
                     fitView
                 >
                     <Background/>
                     <Controls/>
+                    <FitGraph
+                        nodeCount={graphState.nodes.length}
+                        edgeCount={graphState.edges.length}
+                    />
                 </ReactFlow>
             </div>
 
