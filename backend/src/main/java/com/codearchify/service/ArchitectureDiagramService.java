@@ -9,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.ArrayList;
+import java.util.List;
 
 @Service
 public class ArchitectureDiagramService {
@@ -57,6 +59,8 @@ public class ArchitectureDiagramService {
         Map<String, String> typeLabels = new LinkedHashMap<>();
         Set<String> edges = new LinkedHashSet<>();
 
+        Map<String, PackageDiagramBuilder> packageData = new LinkedHashMap<>();
+
         for (Map<String, Object> row : rows) {
             String packageId = value(row, "packageId");
             String packageName = value(row, "packageName");
@@ -67,6 +71,11 @@ public class ArchitectureDiagramService {
 
             String packageNodeId = packageNodeIds.computeIfAbsent(
                     packageId, ignored -> "p" + packageNodeIds.size()
+            );
+
+            PackageDiagramBuilder packageDiagram = packageData.computeIfAbsent(
+                    packageId,
+                    ignored -> new PackageDiagramBuilder(packageId, packageName)
             );
 
             edges.add(rootId + " --> " + packageNodeId);
@@ -86,6 +95,8 @@ public class ArchitectureDiagramService {
             String label = typeKind == null
                     ? typeName
                     : typeName + " (" + typeKind.toLowerCase() + ")";
+
+            packageDiagram.types.add(new TypeDiagram(typeId, typeName, typeKind));
 
             typeLabels.putIfAbsent(typeNodeId, label);
             edges.add(packageNodeId + " --> " + typeNodeId);
@@ -122,7 +133,15 @@ public class ArchitectureDiagramService {
         edges.forEach(edge ->
                 mermaid.append("  ").append(edge).append("\n"));
 
-        return new DiagramResponse("flowchart", scanId, mermaid.toString());
+        List<PackageDiagram> packages = packageData.values().stream()
+                .map(pkg -> new PackageDiagram(
+                        pkg.packageId,
+                        pkg.packageName,
+                        List.copyOf(pkg.types)
+                ))
+                .toList();
+
+        return new DiagramResponse("flowchart", scanId, mermaid.toString(), packages);
     }
 
     private String value(Map<String, Object> row, String key) {
@@ -142,10 +161,32 @@ public class ArchitectureDiagramService {
                 .replace("\n", " ");
     }
 
+    private static final class PackageDiagramBuilder {
+        private final String packageId;
+        private final String packageName;
+        private final List<TypeDiagram> types = new ArrayList<>();
+
+        private PackageDiagramBuilder(String packageId, String packageName) {
+            this.packageId = packageId;
+            this.packageName = packageName;
+        }
+    }
+
+    public record TypeDiagram(String typeId, String name, String kind) {
+    }
+
+    public record PackageDiagram(
+            String packageId,
+            String packageName,
+            List<TypeDiagram> types
+    ) {
+    }
+
     public record DiagramResponse(
             String diagramType,
             String scanId,
-            String mermaid
+            String mermaid,
+            List<PackageDiagram> packages
     ) {
     }
 }

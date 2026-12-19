@@ -1,6 +1,6 @@
 import {useEffect, useState, type FormEvent} from "react";
-import MermaidView from "./MermaidView";
 import "./App.css";
+import ArchitectureGraph from "./ArchitectureGraph";
 
 type Project = {
     projectId: string;
@@ -18,11 +18,6 @@ type Scan = {
     errorMessage: string | null;
 };
 
-type Diagram = {
-    diagramType: string;
-    scanId: string;
-    mermaid: string;
-};
 
 type Tab = "projects" | "scans" | "architecture";
 
@@ -37,6 +32,29 @@ async function api<T>(url: string, options?: RequestInit): Promise<T> {
     return response.json() as Promise<T>;
 }
 
+function packageMermaid(
+    pkg: Diagram["packages"][number],
+    packageIndex: number,
+) {
+    const escapeLabel = (label: string) =>
+        label.replace(/&/g, "&amp;").replace(/"/g, "#quot;").replace(/[\r\n]/g, " ");
+
+    const packageNode = `p${packageIndex}`;
+    let source =
+        `flowchart TB\n` +
+        `  ${packageNode}["${escapeLabel(pkg.packageName)}"]\n`;
+
+    pkg.types.forEach((type, typeIndex) => {
+        const typeNode = `t${packageIndex}_${typeIndex}`;
+        const label = type.kind ? `${type.name} (${type.kind.toLowerCase()})` : type.name;
+
+        source +=
+            `  ${typeNode}["${escapeLabel(label)}"]\n` +
+            `  ${packageNode} --> ${typeNode}\n`;
+    });
+
+    return source;
+}
 
 function App() {
     const [projects, setProjects] = useState<Project[]>([]);
@@ -478,19 +496,15 @@ function App() {
                             </p>
                         )}
 
-                        {diagram ? (
-                            <div className="diagram-surface">
-                                <MermaidView source={diagram.mermaid}/>
-                            </div>
+                        {selectedProjectId && selectedScanId &&
+                        selectedScan?.status.toUpperCase() === "COMPLETED" ? (
+                            <ArchitectureGraph
+                                projectId={selectedProjectId}
+                                scanId={selectedScanId}
+                            />
                         ) : (
                             <div className="empty-state">
-                                {!selectedProjectId
-                                    ? "Select a project to view its scans."
-                                    : !selectedScanId
-                                        ? "Select a scan to view its diagram."
-                                        : selectedScan?.status.toUpperCase() !== "COMPLETED"
-                                            ? "The selected scan is not completed."
-                                            : "Loading diagram…"}
+                                Select a completed scan to explore its graph.
                             </div>
                         )}
 
