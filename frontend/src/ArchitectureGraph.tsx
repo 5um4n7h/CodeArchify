@@ -204,6 +204,81 @@ function FitGraph({
     return null;
 }
 
+type ImportGroup = {
+    title: string;
+    imports: string[];
+};
+
+function categorizeImports(imports: string[]): ImportGroup[] {
+    const normalizedImports = [...new Set(imports)]
+        .map((importName) => importName.replace(/\.\*$/, ""))
+        .filter(Boolean)
+        .sort();
+
+    const groups = new Map<string, string[]>();
+
+    const addToGroup = (title: string, importName: string) => {
+        const existing = groups.get(title) ?? [];
+        existing.push(importName);
+        groups.set(title, existing);
+    };
+
+    for (const importName of normalizedImports) {
+        if (
+            importName.startsWith("java.")
+            || importName.startsWith("javax.")
+            || importName.startsWith("jakarta.")
+        ) {
+            addToGroup("Java / JDK", importName);
+        } else if (importName.startsWith("org.springframework")) {
+            addToGroup("Spring Framework", importName);
+        } else if (importName.startsWith("com.github.javaparser")) {
+            addToGroup("JavaParser", importName);
+        } else if (
+            importName.startsWith("org.slf4j")
+            || importName.startsWith("ch.qos")
+        ) {
+            addToGroup("Logging", importName);
+        } else if (importName.startsWith("com.codearchify")) {
+            addToGroup("Application", importName);
+        } else {
+            const parts = importName.split(".");
+
+            if (parts.length >= 2) {
+                addToGroup(`${parts[0]}.${parts[1]}`, importName);
+            } else {
+                addToGroup("Other", importName);
+            }
+        }
+    }
+
+    return [...groups.entries()]
+        .map(([title, groupedImports]) => ({
+            title,
+            imports: groupedImports,
+        }))
+        .sort((left, right) => {
+            const priority = [
+                "Application",
+                "Java / JDK",
+                "Spring Framework",
+                "JavaParser",
+                "Logging",
+            ];
+
+            const leftIndex = priority.indexOf(left.title);
+            const rightIndex = priority.indexOf(right.title);
+
+            if (leftIndex !== -1 || rightIndex !== -1) {
+                if (leftIndex === -1) return 1;
+                if (rightIndex === -1) return -1;
+                return leftIndex - rightIndex;
+            }
+
+            return left.title.localeCompare(right.title);
+        });
+}
+
 export default function ArchitectureGraph({
                                               projectId,
                                               scanId,
@@ -328,6 +403,10 @@ export default function ArchitectureGraph({
         }
     }
 
+    const importGroups = categorizeImports(
+        selectedNode?.data.metadata.imports ?? [],
+    );
+
     return (
         <section>
             {error && <p role="alert">{error}</p>}
@@ -365,16 +444,30 @@ export default function ArchitectureGraph({
                             )}
 
                             <h4>Imports</h4>
-                            {(selectedNode.data.metadata.imports ?? []).length > 0 ? (
-                                <ul>
-                                    {(selectedNode.data.metadata.imports ?? []).map(
-                                        (importName) => (
-                                            <li key={importName} className="mono">
-                                                {importName}
-                                            </li>
-                                        ),
-                                    )}
-                                </ul>
+                            {importGroups.length > 0 ? (
+                                <div className="import-groups">
+                                    {importGroups.map((group) => (
+                                        <details
+                                            key={group.title}
+                                            className="import-group"
+                                        >
+                                            <summary>
+                                                <span>{group.title}</span>
+                                                <span className="import-count">
+                                                    {group.imports.length}
+                                                </span>
+                                            </summary>
+
+                                            <ul>
+                                                {group.imports.map((importName) => (
+                                                    <li key={importName} className="mono">
+                                                        {importName}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    ))}
+                                </div>
                             ) : (
                                 <p className="muted">No imports found.</p>
                             )}

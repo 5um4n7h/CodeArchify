@@ -563,6 +563,66 @@ button:disabled {
     margin-top: 8px;
 }
 
+.import-groups {
+    display: grid;
+    gap: 8px;
+}
+
+.import-group {
+    overflow: hidden;
+    border: 1px solid #dbe3ee;
+    border-radius: 7px;
+    background: #f8fafc;
+}
+
+.import-group summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 10px;
+    cursor: pointer;
+    color: #334155;
+    font-size: 13px;
+    font-weight: 700;
+    list-style: none;
+}
+
+.import-group summary::-webkit-details-marker {
+    display: none;
+}
+
+.import-group summary::before {
+    content: "›";
+    margin-right: 7px;
+    color: #64748b;
+    font-size: 16px;
+}
+
+.import-group[open] summary::before {
+    content: "⌄";
+}
+
+.import-count {
+    min-width: 22px;
+    padding: 2px 7px;
+    color: #285d9f;
+    text-align: center;
+    background: #e8f1ff;
+    border-radius: 20px;
+    font-size: 11px;
+}
+
+.import-group ul {
+    margin: 0;
+    padding: 8px 10px 10px 28px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.import-group li {
+    overflow-wrap: anywhere;
+}
+
 @media (max-width: 1000px) {
     .architecture-layout {
         grid-template-columns: 1fr;
