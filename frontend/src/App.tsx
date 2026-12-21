@@ -40,6 +40,20 @@ type CircularDependencyResponse = {
     cycles: CircularDependency[];
 };
 
+type UnreachableMethod = {
+    packageName: string | null;
+    className: string | null;
+    methodName: string | null;
+    signature: string | null;
+    startLine: number | null;
+    endLine: number | null;
+};
+
+type UnreachableCodeResponse = {
+    unreachableCount: number;
+    items: UnreachableMethod[];
+};
+
 type RenameTarget =
     | {kind: "project"; id: string}
     | {kind: "scan"; id: string};
@@ -81,6 +95,10 @@ function App() {
     const [circularDeps, setCircularDeps] = useState<{
         scanId: string;
         data: CircularDependencyResponse;
+    } | null>(null);
+    const [unreachableCode, setUnreachableCode] = useState<{
+        scanId: string;
+        data: UnreachableCodeResponse;
     } | null>(null);
     const [exporting, setExporting] = useState(false);
     const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
@@ -299,13 +317,20 @@ function App() {
 
         let cancelled = false;
 
-        api<CircularDependencyResponse>(
-            `/api/projects/${encodeURIComponent(selectedProjectId)}` +
-            `/scans/${encodeURIComponent(selectedScanId)}/analysis/circular-dependencies`,
-        )
-            .then((result) => {
+        Promise.all([
+            api<CircularDependencyResponse>(
+                `/api/projects/${encodeURIComponent(selectedProjectId)}` +
+                `/scans/${encodeURIComponent(selectedScanId)}/analysis/circular-dependencies`,
+            ),
+            api<UnreachableCodeResponse>(
+                `/api/projects/${encodeURIComponent(selectedProjectId)}` +
+                `/scans/${encodeURIComponent(selectedScanId)}/analysis/unreachable-code`,
+            ),
+        ])
+            .then(([cycleResult, unreachableResult]) => {
                 if (!cancelled) {
-                    setCircularDeps({scanId: selectedScanId, data: result});
+                    setCircularDeps({scanId: selectedScanId, data: cycleResult});
+                    setUnreachableCode({scanId: selectedScanId, data: unreachableResult});
                 }
             })
             .catch((e: unknown) => {
@@ -313,7 +338,7 @@ function App() {
                     setError(
                         e instanceof Error
                             ? e.message
-                            : "Could not load circular dependencies",
+                            : "Could not load analysis results",
                     );
                 }
             });
@@ -876,6 +901,66 @@ function App() {
                                                             </p>
                                                         </div>
                                                     ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </details>
+
+                                    <details className="analysis-group">
+                                        <summary>
+                                            <span>Unreachable code</span>
+                                            <span
+                                                className={`count-badge ${
+                                                    (unreachableCode?.scanId === selectedScanId
+                                                        ? unreachableCode.data.unreachableCount
+                                                        : 0) > 0
+                                                        ? "badge-warning"
+                                                        : "badge-success"
+                                                }`}
+                                            >
+                                                {unreachableCode?.scanId === selectedScanId
+                                                    ? unreachableCode.data.unreachableCount
+                                                    : "…"}
+                                            </span>
+                                        </summary>
+
+                                        <div className="analysis-body">
+                                            {unreachableCode?.scanId !== selectedScanId ? (
+                                                <p className="muted">Analyzing unreachable code…</p>
+                                            ) : unreachableCode.data.unreachableCount === 0 ? (
+                                                <p className="muted">
+                                                    No unreachable methods detected.
+                                                </p>
+                                            ) : (
+                                                <div className="analysis-cycles">
+                                                    {unreachableCode.data.items.map((item, idx) => {
+                                                        const lineLabel =
+                                                            item.startLine == null
+                                                                ? "Line unknown"
+                                                                : item.endLine != null && item.endLine !== item.startLine
+                                                                    ? `Lines ${item.startLine}–${item.endLine}`
+                                                                    : `Line ${item.startLine}`;
+                                                        return (
+                                                            <div
+                                                                key={`${item.className ?? ""}-${item.signature ?? item.methodName ?? idx}-${idx}`}
+                                                                className="analysis-cycle"
+                                                            >
+                                                                <div className="cycle-header">
+                                                                    <p className="cycle-path mono">
+                                                                        {item.className || "UnknownClass"}.{item.methodName || "unknownMethod"}()
+                                                                    </p>
+                                                                    <span className="count-badge badge-warning">
+                                                                        {lineLabel}
+                                                                    </span>
+                                                                </div>
+                                                                {item.packageName && (
+                                                                    <p className="cycle-explanation mono">
+                                                                        {item.packageName}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
                                                 </div>
                                             )}
                                         </div>
