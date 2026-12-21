@@ -623,6 +623,50 @@ button:disabled {
     overflow-wrap: anywhere;
 }
 
+.package-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.package-metrics > div {
+    display: grid;
+    gap: 3px;
+    padding: 10px;
+    text-align: center;
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: 7px;
+}
+
+.package-metrics strong {
+    color: #1e293b;
+    font-size: 18px;
+}
+
+.package-metrics span,
+.type-kind-breakdown span {
+    color: #64748b;
+    font-size: 11px;
+}
+
+.type-kind-breakdown {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 16px;
+}
+
+.type-kind-breakdown > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 9px;
+    background: #f8fafc;
+    border-radius: 6px;
+}
+
 @media (max-width: 1000px) {
     .architecture-layout {
         grid-template-columns: 1fr;

@@ -19,6 +19,10 @@ type GraphNodeMetadata = {
     signature?: string;
     qualifiedName?: string;
     imports?: string[];
+    typeCount?: number;
+    methodCount?: number;
+    sourceFileCount?: number;
+    typeCounts?: Record<string, number>;
 };
 
 type GraphNodeData = {
@@ -470,6 +474,51 @@ export default function ArchitectureGraph({
                                 </div>
                             ) : (
                                 <p className="muted">No imports found.</p>
+                            )}
+
+                            {selectedNode.data.kind === "PACKAGE" && (
+                                <>
+                                    <h4>Package Metrics</h4>
+                                    <div className="package-metrics">
+                                        <div>
+                                            <strong>
+                                                {selectedNode.data.metadata.typeCount ?? 0}
+                                            </strong>
+                                            <span>Types</span>
+                                        </div>
+                                        <div>
+                                            <strong>
+                                                {selectedNode.data.metadata.methodCount ?? 0}
+                                            </strong>
+                                            <span>Methods</span>
+                                        </div>
+                                        <div>
+                                            <strong>
+                                                {selectedNode.data.metadata.sourceFileCount ?? 0}
+                                            </strong>
+                                            <span>Files</span>
+                                        </div>
+                                    </div>
+
+                                    {Object.keys(
+                                        selectedNode.data.metadata.typeCounts ?? {},
+                                    ).length > 0 && (
+                                        <div className="type-kind-breakdown">
+                                            {Object.entries(
+                                                selectedNode.data.metadata.typeCounts ?? {},
+                                            )
+                                                .sort(([left], [right]) =>
+                                                    left.localeCompare(right),
+                                                )
+                                                .map(([kind, count]) => (
+                                                    <div key={kind}>
+                                                        <span>{kind}</span>
+                                                        <strong>{count}</strong>
+                                                    </div>
+                                                ))}
+                                        </div>
+                                    )}
+                                </>
                             )}
                         </>
                     ) : (

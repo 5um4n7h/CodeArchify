@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -90,18 +91,24 @@ public class ScanGraphQueryService {
                     internalPackageNames,
                     packageName
             );
+            Map<String, Object> metrics = getPackageMetrics(
+                    projectId,
+                    scanId,
+                    packageId
+            );
+
+            Map<String, Object> metadata = new HashMap<>();
+            metadata.put("kind", "PACKAGE");
+            metadata.put("name", packageName);
+            metadata.put("imports", internalImports);
+            metadata.putAll(metrics);
 
             packageNodes.putIfAbsent(packageId, new GraphNode(
                     packageId,
                     packageName,
                     "PACKAGE",
                     false,
-                    Map.of(
-                            "kind", "PACKAGE",
-                            "name", packageName,
-                            "imports", internalImports
-                    )
-
+                    metadata
             ));
 
             edges.add(new GraphEdge(
@@ -109,7 +116,7 @@ public class ScanGraphQueryService {
                     rootId,
                     packageId,
                     "HAS_PACKAGE"
-           ));
+            ));
         }
 
         nodes.addAll(packageNodes.values());
@@ -503,4 +510,77 @@ public class ScanGraphQueryService {
         return List.copyOf(result);
     }
 
+    private Map<String, Object> getPackageMetrics(
+            String projectId,
+            String scanId,
+            String packageId
+    ) {
+        Map<String, Object> metrics = new HashMap<>();
+        metrics.put("typeCount", 0);
+        metrics.put("methodCount", 0);
+        metrics.put("sourceFileCount", 0);
+        metrics.put("typeCounts", new HashMap<String, Integer>());
+
+        Collection<Map<String, Object>> metricRows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                              -[:HAS_PACKAGE]->(pkg:Package {packageId: $packageId})
+                        OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
+                        WITH pkg,
+                             count(DISTINCT type) AS typeCount,
+                             count(DISTINCT type.filePath) AS sourceFileCount
+                        OPTIONAL MATCH (pkg)-[:CONTAINS]->(:Type)
+                              -[:DECLARES]->(method:Method)
+                        RETURN typeCount,
+                               sourceFileCount,
+                               count(DISTINCT method) AS methodCount
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(packageId).to("packageId")
+                .fetch()
+                .all();
+
+        if (!metricRows.isEmpty()) {
+            Map<String, Object> row = metricRows.iterator().next();
+            metrics.put("typeCount", intValue(row.get("typeCount")));
+            metrics.put("methodCount", intValue(row.get("methodCount")));
+            metrics.put("sourceFileCount", intValue(row.get("sourceFileCount")));
+        }
+
+        Collection<Map<String, Object>> kindRows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                              -[:HAS_PACKAGE]->(pkg:Package {packageId: $packageId})
+                              -[:CONTAINS]->(type:Type)
+                        WHERE type.kind IS NOT NULL
+                        RETURN type.kind AS typeKind,
+                               count(DISTINCT type) AS typeCount
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(packageId).to("packageId")
+                .fetch()
+                .all();
+
+        @SuppressWarnings("unchecked")
+        Map<String, Integer> typeCounts =
+                (Map<String, Integer>) metrics.get("typeCounts");
+
+        for (Map<String, Object> row : kindRows) {
+            String typeKind = stringValue(row.get("typeKind"));
+            if (typeKind != null) {
+                typeCounts.put(typeKind, intValue(row.get("typeCount")));
+            }
+        }
+
+        return metrics;
+    }
+
+    private int intValue(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        return 0;
+    }
 }
