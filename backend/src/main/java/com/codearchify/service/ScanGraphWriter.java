@@ -6,9 +6,7 @@ import com.codearchify.dto.ParsedType;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
-import java.util.Collection;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 @Service
 public class ScanGraphWriter {
@@ -84,6 +82,129 @@ public class ScanGraphWriter {
         for (ParsedMethod method : type.methods()) {
             writeMethod(typeId, method);
         }
+    }
+
+    private static final int BATCH_SIZE = 500;
+
+    public void writeTypes(String scanId, List<ParsedType> types) {
+        if (types == null || types.isEmpty()) {
+            return;
+        }
+
+        Map<String, Map<String, Object>> uniquePackages = new LinkedHashMap<>();
+        Map<String, List<Map<String, Object>>> typesByLabel = new LinkedHashMap<>();
+        List<Map<String, Object>> methodRows = new ArrayList<>();
+
+        for (ParsedType type : types) {
+            String packageName = (type.packageName() == null || type.packageName().isBlank())
+                    ? "(default)"
+                    : type.packageName();
+            String packageId = scanId + ":" + packageName;
+            String typeId = scanId + ":" + type.qualifiedName();
+
+            uniquePackages.putIfAbsent(packageId, Map.of(
+                    "packageId", packageId,
+                    "packageName", packageName
+            ));
+
+            Map<String, Object> typeRow = new LinkedHashMap<>();
+            typeRow.put("packageId", packageId);
+            typeRow.put("typeId", typeId);
+            typeRow.put("typeName", type.name());
+            typeRow.put("qualifiedName", type.qualifiedName());
+            typeRow.put("kind", type.kind());
+            typeRow.put("filePath", type.filePath());
+            typeRow.put("startLine", type.startLine());
+            typeRow.put("endLine", type.endLine());
+            typeRow.put("extendedTypes", type.extendedTypes());
+            typeRow.put("implementedTypes", type.implementedTypes());
+            typeRow.put("imports", type.imports());
+            typeRow.put("injectedTypes", type.injectedTypes());
+
+            String secondaryLabel = resolveTypeLabel(type.kind());
+            String labelKey = secondaryLabel == null ? "" : secondaryLabel;
+            typesByLabel.computeIfAbsent(labelKey, ignored -> new ArrayList<>()).add(typeRow);
+
+            for (ParsedMethod method : type.methods()) {
+                Map<String, Object> methodRow = new LinkedHashMap<>();
+                methodRow.put("typeId", typeId);
+                methodRow.put("methodId", typeId + ":method:" + method.signature());
+                methodRow.put("name", method.name());
+                methodRow.put("kind", method.kind());
+                methodRow.put("signature", method.signature());
+                methodRow.put("returnType", method.returnType());
+                methodRow.put("startLine", method.startLine());
+                methodRow.put("endLine", method.endLine());
+                methodRow.put("parameterNames", method.parameters().stream().map(p -> p.name()).toList());
+                methodRow.put("parameterTypes", method.parameters().stream().map(p -> p.type()).toList());
+                methodRow.put("rawCalls", method.calls());
+                methodRows.add(methodRow);
+            }
+        }
+
+        for (List<Map<String, Object>> batch : partition(new ArrayList<>(uniquePackages.values()), BATCH_SIZE)) {
+            neo4jClient.query("""
+                            UNWIND $rows AS row
+                            MATCH (s:Scan {scanId: $scanId})
+                            MERGE (s)-[:HAS_PACKAGE]->(p:Package {packageId: row.packageId})
+                            SET p.name = row.packageName,
+                                p.qualifiedName = row.packageName
+                            """)
+                    .bind(scanId).to("scanId")
+                    .bind(batch).to("rows")
+                    .run();
+        }
+
+        for (Map.Entry<String, List<Map<String, Object>>> entry : typesByLabel.entrySet()) {
+            String setLabelClause = entry.getKey().isEmpty() ? "" : "\n                            SET t:" + entry.getKey();
+            for (List<Map<String, Object>> batch : partition(entry.getValue(), BATCH_SIZE)) {
+                neo4jClient.query("""
+                                UNWIND $rows AS row
+                                MATCH (p:Package {packageId: row.packageId})
+                                MERGE (p)-[:CONTAINS]->(t:Type {typeId: row.typeId})""" + setLabelClause + """
+                                
+                                SET t.name = row.typeName,
+                                    t.qualifiedName = row.qualifiedName,
+                                    t.kind = row.kind,
+                                    t.filePath = row.filePath,
+                                    t.startLine = row.startLine,
+                                    t.endLine = row.endLine,
+                                    t.extendedTypes = row.extendedTypes,
+                                    t.implementedTypes = row.implementedTypes,
+                                    t.imports = row.imports,
+                                    t.injectedTypes = row.injectedTypes
+                                """)
+                        .bind(batch).to("rows")
+                        .run();
+            }
+        }
+
+        for (List<Map<String, Object>> batch : partition(methodRows, BATCH_SIZE)) {
+            neo4jClient.query("""
+                            UNWIND $rows AS row
+                            MATCH (t:Type {typeId: row.typeId})
+                            MERGE (t)-[:DECLARES]->(m:Method {methodId: row.methodId})
+                            SET m.name = row.name,
+                                m.kind = row.kind,
+                                m.signature = row.signature,
+                                m.returnType = row.returnType,
+                                m.startLine = row.startLine,
+                                m.endLine = row.endLine,
+                                m.parameterNames = row.parameterNames,
+                                m.parameterTypes = row.parameterTypes,
+                                m.rawCalls = row.rawCalls
+                            """)
+                    .bind(batch).to("rows")
+                    .run();
+        }
+    }
+
+    private <T> List<List<T>> partition(List<T> items, int size) {
+        List<List<T>> batches = new ArrayList<>();
+        for (int i = 0; i < items.size(); i += size) {
+            batches.add(items.subList(i, Math.min(i + size, items.size())));
+        }
+        return batches;
     }
 
     private String resolveTypeLabel(String kind) {
