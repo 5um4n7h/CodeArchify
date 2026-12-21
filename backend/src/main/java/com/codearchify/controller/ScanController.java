@@ -3,6 +3,7 @@ package com.codearchify.controller;
 
 import com.codearchify.service.ScanQueryService;
 import com.codearchify.service.ScanService;
+import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -59,6 +60,34 @@ public class ScanController {
         return scanQueryService.getScan(projectId, scanId);
     }
 
+
+    @PatchMapping("/{scanId}")
+    public ResponseEntity<ScanQueryService.ScanResponse> renameScan(
+            @PathVariable String projectId,
+            @PathVariable String scanId,
+            @RequestBody RenameScanRequest request
+    ) {
+        return ResponseEntity.ok(
+                scanService.renameScan(
+                        projectId,
+                        scanId,
+                        request.name()
+                )
+        );
+    }
+
+    @DeleteMapping("/{scanId}")
+    public ResponseEntity<Void> deleteScan(
+            @PathVariable String projectId,
+            @PathVariable String scanId
+    ) {
+        scanService.deleteScan(projectId, scanId);
+        return ResponseEntity.noContent().build();
+    }
+
     public record ScanAcceptedResponse(String scanId, String status, String scanDetails) {
+    }
+
+    public record RenameScanRequest(String name) {
     }
 }

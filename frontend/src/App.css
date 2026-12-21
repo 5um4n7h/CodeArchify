@@ -229,19 +229,58 @@ button:disabled {
 }
 
 .scan-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    padding: 8px;
     color: #182230;
-    text-align: left;
     background: white;
     border: 1px solid #e3e8ef;
+    border-radius: 8px;
 }
 
 .scan-row.selected {
     border-color: #2867c7;
     background: #f3f7ff;
+}
+
+.scan-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 8px;
+    color: #182230;
+    text-align: left;
+    background: transparent;
+    border: 0;
+}
+
+.scan-main span:first-child {
+    display: grid;
+    gap: 4px;
+}
+
+.scan-main small {
+    color: #718096;
+}
+
+.scan-actions,
+.project-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.danger-button {
+    color: #991b1b;
+    background: #fee2e2;
+    border: 1px solid #fecaca;
+}
+
+.danger-button:hover {
+    background: #fecaca;
 }
 
 .scan-row span:first-child {
@@ -415,4 +454,49 @@ button:disabled {
 
 .react-flow__minimap {
   background: #f1f5f9;
+}
+
+.drawer-project-actions {
+    margin: 0 10px 16px;
+}
+
+.drawer-project-actions button {
+    flex: 1;
+}
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgb(15 23 42 / 45%);
+}
+
+.modal {
+    box-sizing: border-box;
+    width: min(420px, 100%);
+    display: grid;
+    gap: 16px;
+    padding: 24px;
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 20px 50px rgb(15 23 42 / 25%);
+}
+
+.modal h2 {
+    margin: 0;
+}
+
+.modal label {
+    display: grid;
+    gap: 8px;
+    color: #46556a;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
 }

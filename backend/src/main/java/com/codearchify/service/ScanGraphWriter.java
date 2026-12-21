@@ -14,11 +14,12 @@ public class ScanGraphWriter {
         this.neo4jClient = neo4jClient;
     }
 
-    public void createScan(String projectId, String scanId) {
+    public void createScan(String projectId, String scanId, String name) {
         neo4jClient.query("""
-                        MATCH (p:Project {projectId: $projectId})
-                        CREATE (p)-[:HAS_SCAN]->(s:Scan {
+                            MATCH (p:Project {projectId: $projectId})
+                            CREATE (p)-[:HAS_SCAN]->(s:Scan {
                             scanId: $scanId,
+                            name: $name,
                             status: 'RUNNING',
                             startedAt: datetime(),
                             analysisVersion: 'mvp-1'
@@ -26,6 +27,7 @@ public class ScanGraphWriter {
                         """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
+                .bind(name).to("name")
                 .run();
     }
 

@@ -27,6 +27,7 @@ public class Project {
 
     public String getProjectId() { return projectId; }
     public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
     public String getDescription() { return description; }
     public Instant getCreatedAt() { return createdAt; }
 }

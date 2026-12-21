@@ -55,6 +55,31 @@ public class ProjectController {
         return toResponse(project);
     }
 
+    @PatchMapping("/{projectId}")
+    public ResponseEntity<ProjectResponse> renameProject(
+            @PathVariable String projectId,
+            @RequestBody RenameProjectRequest request
+    ) {
+        Project project = projectService.renameProject(projectId, request.name());
+
+        return ResponseEntity.ok(
+                new ProjectResponse(
+                        project.getProjectId(),
+                        project.getName(),
+                        project.getDescription(),
+                        project.getCreatedAt()
+                )
+        );
+    }
+
+    @DeleteMapping("/{projectId}")
+    public ResponseEntity<Void> deleteProject(
+            @PathVariable String projectId
+    ) {
+        projectService.deleteProject(projectId);
+        return ResponseEntity.noContent().build();
+    }
+
     private ProjectResponse toResponse(Project project) {
         return new ProjectResponse(
                 project.getProjectId(),
@@ -64,12 +89,18 @@ public class ProjectController {
         );
     }
 
-    public record CreateProjectRequest(String name, String description) {}
+    public record CreateProjectRequest(String name, String description) {
+    }
 
     public record ProjectResponse(
             String projectId,
             String name,
             String description,
             Instant createdAt
-    ) {}
+    ) {
+    }
+
+    public record RenameProjectRequest(String name) {
+    }
+
 }

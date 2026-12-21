@@ -58,8 +58,12 @@ public class ScanGraphQueryService {
                 rootId,
                 "Project: " + stringValue(firstRow.get("projectName")),
                 "PROJECT",
-                true
-        ));
+                true,
+                Map.of(
+                        "kind", "PROJECT",
+                        "name", stringValue(firstRow.get("projectName")
+                        )
+                )));
 
         for (Map<String, Object> row : rows) {
             String packageId = stringValue(row.get("packageId"));
@@ -75,7 +79,12 @@ public class ScanGraphQueryService {
                     packageId,
                     packageName,
                     "PACKAGE",
-                    false
+                    false,
+                    Map.of(
+                            "kind", "PACKAGE",
+                            "name", packageName
+                    )
+
             ));
 
             edges.add(new GraphEdge(
@@ -102,10 +111,9 @@ public class ScanGraphQueryService {
         return switch (kind.toUpperCase(Locale.ROOT)) {
             case "PACKAGE" -> getPackageTypes(projectId, scanId, nodeId);
             case "TYPE" -> getTypeMethods(projectId, scanId, nodeId);
-            case "METHOD" -> getMethodDetails(projectId, scanId, nodeId);
             default -> throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Expandable kinds are PACKAGE, TYPE, and METHOD"
+                    "Expandable kinds are PACKAGE and TYPE"
             );
         };
     }
@@ -160,7 +168,12 @@ public class ScanGraphQueryService {
                             ? childName
                             : childName + " (" + childKind + ")",
                     "TYPE",
-                    false
+                    false,
+                    Map.of(
+                            "kind", "TYPE",
+                            "typeKind", childKind == null ? "UNKNOWN" : childKind,
+                            "name", childName
+                    )
             ));
 
             edges.add(new GraphEdge(
@@ -229,7 +242,12 @@ public class ScanGraphQueryService {
                     childId,
                     label,
                     "METHOD",
-                    true
+                    true,
+                    Map.of(
+                            "kind", "METHOD",
+                            "methodKind", kind == null ? "METHOD" : kind,
+                            "signature", label
+                    )
             ));
 
             edges.add(new GraphEdge(
@@ -304,7 +322,8 @@ public class ScanGraphQueryService {
                     parameterId,
                     name + ": " + type,
                     "PARAMETER",
-                    true
+                    true,
+                    Map.of()
             ));
 
             edges.add(new GraphEdge(
@@ -328,7 +347,8 @@ public class ScanGraphQueryService {
                     returnId,
                     "returns: " + returnType,
                     "RETURN_TYPE",
-                    true
+                    true,
+                    Map.of()
             ));
 
             edges.add(new GraphEdge(

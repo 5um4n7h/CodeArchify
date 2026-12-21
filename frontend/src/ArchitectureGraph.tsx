@@ -7,17 +7,23 @@ import {
     Controls,
     ReactFlow,
     useReactFlow,
-    EdgeLabelRenderer,
-    getSmoothStepPath,
     type Edge,
-    type EdgeProps,
     type Node,
 } from "@xyflow/react";
+
+type GraphNodeMetadata = {
+    kind?: string;
+    name?: string;
+    typeKind?: string;
+    methodKind?: string;
+    signature?: string;
+};
 
 type GraphNodeData = {
     label: string;
     kind: string;
     expanded: boolean;
+    metadata: GraphNodeMetadata;
 };
 
 type GraphResponse = {
@@ -26,6 +32,7 @@ type GraphResponse = {
         label: string;
         kind: string;
         expanded: boolean;
+        metadata: GraphNodeMetadata;
     }[];
     edges: {
         id: string;
@@ -38,10 +45,6 @@ type GraphResponse = {
 type GraphState = {
     nodes: Node<GraphNodeData>[];
     edges: Edge[];
-};
-
-const edgeTypes = {
-    "labeled-arrow": LabeledArrowEdge,
 };
 
 const NODE_WIDTH = 220;
@@ -57,63 +60,6 @@ async function getGraph(url: string): Promise<GraphResponse> {
     return (await response.json()) as GraphResponse;
 }
 
-function LabeledArrowEdge({
-                              id,
-                              sourceX,
-                              sourceY,
-                              targetX,
-                              targetY,
-                              sourcePosition,
-                              targetPosition,
-                              data,
-                              markerEnd,
-                          }: EdgeProps) {
-    const offset = typeof data?.offset === "number" ? data.offset : 0;
-
-    const [path, labelX, labelY] = getSmoothStepPath({
-        sourceX,
-        sourceY,
-        targetX,
-        targetY,
-        sourcePosition,
-        targetPosition,
-        borderRadius: 12,
-        offset,
-    });
-
-    return (
-        <>
-            <path
-                id={id}
-                d={path}
-                fill="none"
-                stroke="#64748b"
-                strokeWidth={2}
-                markerEnd={markerEnd}
-            />
-
-            <EdgeLabelRenderer>
-                <div
-                    style={{
-                        position: "absolute",
-                        transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-                        pointerEvents: "none",
-                        background: "white",
-                        border: "1px solid #cbd5e1",
-                        borderRadius: 4,
-                        padding: "4px 8px",
-                        color: "#334155",
-                        fontSize: 11,
-                        fontWeight: 600,
-                        whiteSpace: "nowrap",
-                    }}
-                >
-                    {String(data?.label ?? "")}
-                </div>
-            </EdgeLabelRenderer>
-        </>
-    );
-}
 
 function toFlowNode(
     node: GraphResponse["nodes"][number],
@@ -126,6 +72,7 @@ function toFlowNode(
             label: node.label,
             kind: node.kind,
             expanded: node.expanded,
+            metadata: node.metadata ?? {},
         },
     };
 }
@@ -314,8 +261,7 @@ export default function ArchitectureGraph({
 
         if (
             node.data.kind !== "PACKAGE" &&
-            node.data.kind !== "TYPE" &&
-            node.data.kind !== "METHOD"
+            node.data.kind !== "TYPE"
         ) {
             return;
         }
@@ -400,7 +346,7 @@ export default function ArchitectureGraph({
                 </ReactFlow>
             </div>
 
-            <p>Click a package or type box to expand it.</p>
+            <p>Click a package or type box to expand the static structure.</p>
         </section>
     );
 }

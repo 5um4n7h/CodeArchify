@@ -26,15 +26,16 @@ public class ScanQueryService {
         requireProject(projectId);
 
         return neo4jClient.query("""
-                MATCH (p:Project {projectId: $projectId})-[:HAS_SCAN]->(s:Scan)
-                RETURN s.scanId AS scanId,
-                       s.status AS status,
-                       s.startedAt AS startedAt,
-                       s.completedAt AS completedAt,
-                       s.parsedFileCount AS parsedFileCount,
-                       s.errorMessage AS errorMessage
-                ORDER BY s.startedAt DESC
-                """)
+                                         MATCH (p:Project {projectId: $projectId})-[:HAS_SCAN]->(s:Scan)
+                                         RETURN s.scanId AS scanId,
+                        coalesce(s.name, 'Scan') AS name,
+                        s.status AS status,
+                        s.startedAt AS startedAt,
+                        s.completedAt AS completedAt,
+                        s.parsedFileCount AS parsedFileCount,
+                        s.errorMessage AS errorMessage
+                                         ORDER BY s.startedAt DESC
+                        """)
                 .bind(projectId).to("projectId")
                 .fetch()
                 .all()
@@ -47,14 +48,15 @@ public class ScanQueryService {
         requireProject(projectId);
 
         Map<String, Object> row = neo4jClient.query("""
-                MATCH (p:Project {projectId: $projectId})-[:HAS_SCAN]->(s:Scan {scanId: $scanId})
-                RETURN s.scanId AS scanId,
-                       s.status AS status,
-                       s.startedAt AS startedAt,
-                       s.completedAt AS completedAt,
-                       s.parsedFileCount AS parsedFileCount,
-                       s.errorMessage AS errorMessage
-                """)
+                        MATCH (p:Project {projectId: $projectId})-[:HAS_SCAN]->(s:Scan {scanId: $scanId})
+                        RETURN s.scanId AS scanId,
+                        coalesce(s.name, 'Scan') AS name,
+                        s.status AS status,
+                        s.startedAt AS startedAt,
+                        s.completedAt AS completedAt,
+                        s.parsedFileCount AS parsedFileCount,
+                        s.errorMessage AS errorMessage
+                        """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
@@ -80,6 +82,7 @@ public class ScanQueryService {
 
         return new ScanResponse(
                 stringValue(row.get("scanId")),
+                stringValue(row.get("name")),
                 stringValue(row.get("status")),
                 stringValue(row.get("startedAt")),
                 stringValue(row.get("completedAt")),
@@ -94,10 +97,12 @@ public class ScanQueryService {
 
     public record ScanResponse(
             String scanId,
+            String name,
             String status,
             String startedAt,
             String completedAt,
             Integer parsedFileCount,
             String errorMessage
-    ) {}
+    ) {
+    }
 }

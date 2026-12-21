@@ -1,8 +1,11 @@
 package com.codearchify.service;
 
+import com.codearchify.controller.ScanController;
 import com.codearchify.repository.ProjectRepository;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.Problem;
+import org.springframework.data.neo4j.core.Neo4jClient;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -14,10 +17,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.javaparser.ParserConfiguration;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.zip.ZipInputStream;
 
@@ -28,6 +34,7 @@ public class ScanService {
     private static final long MAX_ENTRY_BYTES = 5L * 1024 * 1024;
 
     private final ProjectRepository projectRepository;
+    private final Neo4jClient neo4jClient;
 
     private static final Logger log = LoggerFactory.getLogger(ScanService.class);
 
@@ -36,11 +43,12 @@ public class ScanService {
     private final JavaSourceExtractor sourceExtractor;
 
     public ScanService(
-            ProjectRepository projectRepository,
-           JavaSourceExtractor sourceExtractor,
+            ProjectRepository projectRepository, Neo4jClient neo4jClient,
+            JavaSourceExtractor sourceExtractor,
             ScanGraphWriter graphWriter
     ) {
         this.projectRepository = projectRepository;
+        this.neo4jClient = neo4jClient;
         this.sourceExtractor = sourceExtractor;
         this.graphWriter = graphWriter;
     }
@@ -57,7 +65,11 @@ public class ScanService {
         }
 
         String scanId = UUID.randomUUID().toString();
-        graphWriter.createScan(projectId, scanId);
+        String scanName = "Scan " + UUID.randomUUID()
+                .toString()
+                .substring(0, 8);
+
+        graphWriter.createScan(projectId, scanId, scanName);
 
         int entries = 0;
         int parsedJavaFiles = 0;
@@ -122,12 +134,20 @@ public class ScanService {
             }
 
 
+        } catch (IllegalArgumentException e) {
+            graphWriter.failScan(scanId, e.getMessage());
+            throw e;
         } catch (IOException e) {
+            graphWriter.failScan(scanId, e.getMessage());
             throw new IllegalArgumentException("Could not read uploaded ZIP", e);
         }
 
         if (parsedJavaFiles == 0) {
-            throw new IllegalArgumentException("ZIP contains no parseable Java files");
+            IllegalArgumentException error =
+                    new IllegalArgumentException("ZIP contains no parseable Java files");
+
+            graphWriter.failScan(scanId, error.getMessage());
+            throw error;
         }
 
         graphWriter.completeScan(scanId, parsedJavaFiles);
@@ -204,4 +224,109 @@ public class ScanService {
                 .map(position -> position.line)
                 .orElse(-1);
     }
+
+    public ScanQueryService.ScanResponse renameScan(
+            String projectId,
+            String scanId,
+            String name
+    ) {
+        if (name == null || name.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Name cannot be blank"
+            );
+        }
+
+        String normalizedName = name.trim();
+
+        if (normalizedName.length() > 100) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Name cannot exceed 100 characters"
+            );
+        }
+
+        Collection<Map<String, Object>> rows = neo4jClient.query("""
+                                                MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        SET scan.name = $name
+                        RETURN scan.scanId AS scanId,
+                               scan.name AS name,
+                               scan.status AS status,
+                               scan.startedAt AS startedAt,
+                               scan.completedAt AS completedAt,
+                               scan.parsedFileCount AS parsedFileCount,
+                               scan.errorMessage AS errorMessage
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(normalizedName).to("name")
+                .fetch()
+                .all();
+
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Scan not found"
+            );
+        }
+
+        Map<String, Object> row = rows.iterator().next();
+
+        Object count = row.get("parsedFileCount");
+
+        return new ScanQueryService.ScanResponse(
+                row.get("scanId").toString(),
+                row.get("name").toString(),
+                row.get("status").toString(),
+                row.get("startedAt") == null ? null : row.get("startedAt").toString(),
+                row.get("completedAt") == null ? null : row.get("completedAt").toString(),
+                count instanceof Number number ? number.intValue() : null,
+                row.get("errorMessage") == null
+                        ? null
+                        : row.get("errorMessage").toString()
+        );
+    }
+
+    public void deleteScan(String projectId, String scanId) {
+        Collection<Map<String, Object>> rows = neo4jClient.query("""
+                        MATCH (project:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        RETURN scan.scanId AS scanId
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .fetch()
+                .all();
+
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Scan not found"
+            );
+        }
+
+        neo4jClient.query("""
+                        MATCH (project:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        OPTIONAL MATCH (scan)-[:HAS_PACKAGE]->(pkg:Package)
+                        OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
+                        OPTIONAL MATCH (type)-[:DECLARES]->(method:Method)
+                        OPTIONAL MATCH (method)-[:INPUT|OUTPUT]->(detail)
+                        WITH collect(DISTINCT scan) +
+                             collect(DISTINCT pkg) +
+                             collect(DISTINCT type) +
+                             collect(DISTINCT method) +
+                             collect(DISTINCT detail) AS nodes
+                        UNWIND nodes AS node
+                        WITH DISTINCT node
+                        WHERE node IS NOT NULL
+                        DETACH DELETE node
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .run();
+    }
+
+
 }
