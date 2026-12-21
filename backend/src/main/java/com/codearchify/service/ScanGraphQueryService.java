@@ -258,6 +258,70 @@ public class ScanGraphQueryService {
             ));
         }
 
+        Collection<Map<String, Object>> relationRows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        MATCH (scan)-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(type:Type {typeId: $nodeId})
+                        WITH scan, type,
+                             [name IN coalesce(type.extendedTypes, [])
+                                 | {name: name, label: 'EXTENDS'}]
+                             +
+                             [name IN coalesce(type.implementedTypes, [])
+                                 | {name: name, label: 'IMPLEMENTS'}]
+                             AS relations
+                        UNWIND relations AS relation
+                        MATCH (scan)-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(related:Type)
+                        WHERE related.qualifiedName = relation.name
+                          AND related.typeId <> type.typeId
+                        RETURN related.typeId AS relatedId,
+                               related.name AS relatedName,
+                               related.kind AS relatedKind,
+                               related.qualifiedName AS qualifiedName,
+                               relation.label AS relation
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(typeId).to("nodeId")
+                .fetch()
+                .all();
+
+        String sourceTypeId = typeId;
+
+        for (Map<String, Object> row : relationRows) {
+            String relatedId = stringValue(row.get("relatedId"));
+            String relatedName = stringValue(row.get("relatedName"));
+            String relatedKind = stringValue(row.get("relatedKind"));
+            String relation = stringValue(row.get("relation"));
+            String qualifiedName = stringValue(row.get("qualifiedName"));
+
+            if (relatedId == null) {
+                continue;
+            }
+
+            nodes.add(new GraphNode(
+                    relatedId,
+                    relatedName + " (" + relatedKind + ")",
+                    "TYPE",
+                    false,
+                    Map.of(
+                            "kind", "TYPE",
+                            "typeKind", relatedKind == null ? "TYPE" : relatedKind,
+                            "name", relatedName,
+                            "qualifiedName", qualifiedName
+                    )
+            ));
+
+            edges.add(new GraphEdge(
+                    sourceTypeId + "->" + relatedId + ":" + relation,
+                    sourceTypeId,
+                    relatedId,
+                    relation
+            ));
+        }
+
         return new GraphResponse(nodes, edges);
     }
 

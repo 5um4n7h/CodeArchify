@@ -7,8 +7,11 @@ public record ParsedType(
         String qualifiedName,
         String name,
         String kind,
+        List<String> extendedTypes,
+        List<String> implementedTypes,
         String filePath,
         int startLine,
         int endLine,
         List<ParsedMethod> methods
-) {}
+) {
+}

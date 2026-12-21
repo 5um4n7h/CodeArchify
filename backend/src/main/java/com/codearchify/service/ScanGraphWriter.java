@@ -51,7 +51,9 @@ public class ScanGraphWriter {
                             t.kind = $kind,
                             t.filePath = $filePath,
                             t.startLine = $startLine,
-                            t.endLine = $endLine
+                            t.endLine = $endLine,
+                            t.extendedTypes = $extendedTypes,
+                            t.implementedTypes = $implementedTypes
                         """)
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("packageId")
@@ -63,6 +65,8 @@ public class ScanGraphWriter {
                 .bind(type.filePath()).to("filePath")
                 .bind(type.startLine()).to("startLine")
                 .bind(type.endLine()).to("endLine")
+                .bind(type.extendedTypes()).to("extendedTypes")
+                .bind(type.implementedTypes()).to("implementedTypes")
                 .run();
 
         for (ParsedMethod method : type.methods()) {

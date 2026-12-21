@@ -7,6 +7,8 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
 import org.springframework.stereotype.Component;
 import com.codearchify.dto.ParsedParameter;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import com.github.javaparser.ast.ImportDeclaration;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,8 +26,13 @@ public class JavaSourceExtractor {
 
         List<ParsedType> result = new ArrayList<>();
 
+        List<String> imports = unit.getImports().stream()
+                .filter(importDecl -> !importDecl.isAsterisk() && !importDecl.isStatic())
+                .map(ImportDeclaration::getNameAsString)
+                .toList();
+
         for (TypeDeclaration<?> type : unit.getTypes()) {
-            collectType(type, packageName, "", filePath, result);
+            collectType(type, packageName, "", filePath, imports, result);
         }
 
         return result;
@@ -36,6 +43,7 @@ public class JavaSourceExtractor {
             String packageName,
             String parentQualifiedName,
             String filePath,
+            List<String> imports,
             List<ParsedType> result
     ) {
         String name = type.getNameAsString();
@@ -79,23 +87,94 @@ public class JavaSourceExtractor {
             }
         }
 
+        List<String> extendedTypes = new ArrayList<>();
+        List<String> implementedTypes = new ArrayList<>();
+
+        if (type instanceof ClassOrInterfaceDeclaration declaration) {
+            extendedTypes = resolveTypeNames(
+                    declaration.getExtendedTypes(),
+                    packageName,
+                    imports
+            );
+            implementedTypes = resolveTypeNames(
+                    declaration.getImplementedTypes(),
+                    packageName,
+                    imports
+            );
+        } else if (type instanceof EnumDeclaration declaration) {
+            implementedTypes = resolveTypeNames(
+                    declaration.getImplementedTypes(),
+                    packageName,
+                    imports
+            );
+        } else if (type instanceof RecordDeclaration declaration) {
+            implementedTypes = resolveTypeNames(
+                    declaration.getImplementedTypes(),
+                    packageName,
+                    imports
+            );
+        }
+
         result.add(new ParsedType(
                 packageName,
                 qualifiedName,
                 name,
                 typeKind(type),
+                extendedTypes,
+                implementedTypes,
                 filePath.replace('\\', '/'),
                 lineOf(type),
                 endLineOf(type),
                 List.copyOf(methods)
         ));
 
+
         // Include nested class/interface/enum/record declarations.
         for (BodyDeclaration<?> member : type.getMembers()) {
             if (member instanceof TypeDeclaration<?> nestedType) {
-                collectType(nestedType, packageName, qualifiedName, filePath, result);
+                collectType(nestedType, packageName, qualifiedName, filePath, imports, result);
             }
         }
+    }
+
+
+    private List<String> resolveTypeNames(
+            NodeList<ClassOrInterfaceType> types,
+            String packageName,
+            List<String> imports
+    ) {
+        return types.stream()
+                .map(ClassOrInterfaceType::getNameWithScope)
+                .map(name -> resolveTypeName(name, packageName, imports))
+                .distinct()
+                .toList();
+    }
+
+    private String resolveTypeName(
+            String name,
+            String packageName,
+            List<String> imports
+    ) {
+        for (String importedType : imports) {
+            String importedSimpleName =
+                    importedType.substring(importedType.lastIndexOf('.') + 1);
+
+            if (name.equals(importedSimpleName)) {
+                return importedType;
+            }
+
+            if (name.startsWith(importedSimpleName + ".")) {
+                return importedType + name.substring(importedSimpleName.length());
+            }
+        }
+
+        if (name.contains(".")) {
+            return name;
+        }
+
+        return packageName.isBlank()
+                ? name
+                : packageName + "." + name;
     }
 
     private String typeKind(TypeDeclaration<?> type) {
