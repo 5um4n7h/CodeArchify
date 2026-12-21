@@ -20,7 +20,10 @@ public class ArchitectureDiagramService {
         this.neo4jClient = neo4jClient;
     }
 
-    public DiagramResponse getArchitectureDiagram(String projectId, String scanId) {
+    public DiagramResponse getArchitectureDiagram(
+            String projectId,
+            String scanId
+    ) {
         var rows = neo4jClient.query("""
                                     MATCH (project:Project {projectId: $projectId})
                                           -[:HAS_SCAN]->
@@ -30,11 +33,16 @@ public class ArchitectureDiagramService {
                                     OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
                                     RETURN DISTINCT
                         project.name AS projectName,
+                        scan.name AS scanName,
+                        scan.parsedFileCount AS parsedFileCount,
                         pkg.packageId AS packageId,
                         pkg.name AS packageName,
                         type.typeId AS typeId,
                         type.name AS typeName,
-                        type.kind AS typeKind
+                        type.kind AS typeKind,
+                        type.qualifiedName AS qualifiedName,
+                        type.extendedTypes AS extendedTypes,
+                        type.implementedTypes AS implementedTypes
                                     ORDER BY packageName, typeName
                         """)
                 .bind(projectId).to("projectId")
@@ -49,17 +57,22 @@ public class ArchitectureDiagramService {
             );
         }
 
-        String projectName = value(rows.iterator().next(), "projectName");
-        String rootId = "project";
+        Map<String, Object> firstRow = rows.iterator().next();
+        String projectName = value(firstRow, "projectName");
+        String scanName = value(firstRow, "scanName");
+        String parsedFileCount = value(firstRow, "parsedFileCount");
 
         // Generate Mermaid IDs ourselves; don't use source names as diagram IDs.
         Map<String, String> packageNodeIds = new LinkedHashMap<>();
         Map<String, String> packageLabels = new LinkedHashMap<>();
         Map<String, String> typeNodeIds = new LinkedHashMap<>();
+        Map<String, String> typeNodeByQualifiedName = new LinkedHashMap<>();
         Map<String, String> typeLabels = new LinkedHashMap<>();
+        Map<String, List<String>> packageTypeIds = new LinkedHashMap<>();
         Set<String> edges = new LinkedHashSet<>();
 
         Map<String, PackageDiagramBuilder> packageData = new LinkedHashMap<>();
+        List<Map<String, Object>> typeRows = new ArrayList<>();
 
         for (Map<String, Object> row : rows) {
             String packageId = value(row, "packageId");
@@ -78,8 +91,8 @@ public class ArchitectureDiagramService {
                     ignored -> new PackageDiagramBuilder(packageId, packageName)
             );
 
-            edges.add(rootId + " --> " + packageNodeId);
             packageLabels.putIfAbsent(packageNodeId, packageName);
+            packageTypeIds.computeIfAbsent(packageNodeId, ignored -> new ArrayList<>());
 
             String typeId = value(row, "typeId");
             if (typeId == null) {
@@ -88,6 +101,7 @@ public class ArchitectureDiagramService {
 
             String typeName = value(row, "typeName");
             String typeKind = value(row, "typeKind");
+            String qualifiedName = value(row, "qualifiedName");
             String typeNodeId = typeNodeIds.computeIfAbsent(
                     typeId, ignored -> "t" + typeNodeIds.size()
             );
@@ -97,38 +111,116 @@ public class ArchitectureDiagramService {
                     : typeName + " (" + typeKind.toLowerCase() + ")";
 
             packageDiagram.types.add(new TypeDiagram(typeId, typeName, typeKind));
+            if (qualifiedName != null && !qualifiedName.isBlank()) {
+                typeNodeByQualifiedName.putIfAbsent(qualifiedName, typeNodeId);
+            }
 
-            typeLabels.putIfAbsent(typeNodeId, label);
-            edges.add(packageNodeId + " --> " + typeNodeId);
+            if (!typeLabels.containsKey(typeNodeId)) {
+                typeLabels.put(typeNodeId, label);
+                packageTypeIds.get(packageNodeId).add(typeNodeId);
+            }
+            typeRows.add(row);
         }
 
-        StringBuilder mermaid = new StringBuilder("flowchart TB\n");
+        // Inheritance & implementation edges between types in the scan
+        for (Map<String, Object> row : typeRows) {
+            String sourceNodeId = typeNodeIds.get(value(row, "typeId"));
+            if (sourceNodeId == null) {
+                continue;
+            }
+            if (row.get("extendedTypes") instanceof List<?> extended) {
+                for (Object target : extended) {
+                    String targetNodeId = typeNodeByQualifiedName.get(String.valueOf(target));
+                    if (targetNodeId != null && !targetNodeId.equals(sourceNodeId)) {
+                        edges.add(sourceNodeId + " ==>|extends| " + targetNodeId);
+                    }
+                }
+            }
+            if (row.get("implementedTypes") instanceof List<?> implemented) {
+                for (Object target : implemented) {
+                    String targetNodeId = typeNodeByQualifiedName.get(String.valueOf(target));
+                    if (targetNodeId != null && !targetNodeId.equals(sourceNodeId)) {
+                        edges.add(sourceNodeId + " -.->|implements| " + targetNodeId);
+                    }
+                }
+            }
+        }
 
+        // Package dependency edges
+        var pkgDepRows = neo4jClient.query("""
+                        MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(src:Package)
+                              -[r:DEPENDS_ON]->(dst:Package)
+                        RETURN src.packageId AS srcId,
+                               dst.packageId AS dstId,
+                               coalesce(r.importCount, 1) AS importCount
+                        """)
+                .bind(scanId).to("scanId")
+                .fetch()
+                .all();
+
+        for (Map<String, Object> dep : pkgDepRows) {
+            String srcNodeId = packageNodeIds.get(value(dep, "srcId"));
+            String dstNodeId = packageNodeIds.get(value(dep, "dstId"));
+            if (srcNodeId != null && dstNodeId != null && !srcNodeId.equals(dstNodeId)) {
+                String count = value(dep, "importCount");
+                edges.add(srcNodeId + " -.->|" + count + " imports| " + dstNodeId);
+            }
+        }
+
+        StringBuilder mermaid = new StringBuilder();
+        mermaid.append("%% Project: ").append(projectName).append("\n");
+        if (scanName != null) {
+            mermaid.append("%% Scan: ").append(scanName).append("\n");
+        }
+        if (parsedFileCount != null) {
+            mermaid.append("%% Parsed Java Files: ").append(parsedFileCount).append("\n");
+        }
+        mermaid.append("%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '14px', 'lineColor': '#64748b'}, 'flowchart': {'curve': 'basis', 'rankSpacing': 90, 'nodeSpacing': 35}}}%%\n");
+        mermaid.append("flowchart LR\n");
+        mermaid.append("  classDef projectNode fill:#4338ca,stroke:#312e81,stroke-width:2px,color:#ffffff,font-weight:bold,rx:8,ry:8;\n");
+        mermaid.append("  classDef packageNode fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a,font-weight:bold,rx:6,ry:6;\n");
+        mermaid.append("  classDef classNode fill:#ecfdf5,stroke:#10b981,stroke-width:1.5px,color:#065f46,rx:6,ry:6;\n");
+        mermaid.append("  classDef interfaceNode fill:#f5f3ff,stroke:#8b5cf6,stroke-width:1.5px,color:#5b21b6,rx:6,ry:6;\n");
+        mermaid.append("  classDef enumNode fill:#fffbeb,stroke:#f59e0b,stroke-width:1.5px,color:#92400e,rx:6,ry:6;\n");
+        mermaid.append("  classDef recordNode fill:#ecfeff,stroke:#06b6d4,stroke-width:1.5px,color:#155e75,rx:6,ry:6;\n");
+        mermaid.append("  classDef typeNode fill:#f8fafc,stroke:#64748b,stroke-width:1.5px,color:#1e293b,rx:6,ry:6;\n");
+
+        String rootId = "project";
         mermaid.append("  ")
                 .append(rootId)
                 .append("[\"")
                 .append(escapeLabel("Project: " + projectName))
-                .append("\"]\n");
+                .append("\"]:::projectNode\n");
 
-        packageLabels.forEach((id, label) ->
-                mermaid.append("  ")
-                        .append(id)
-                        .append("[\"").append(escapeLabel(label)).append("\"]\n"));
-
-        typeLabels.forEach((id, label) ->
-                mermaid.append("  ")
-                        .append(id)
-                        .append("[\"").append(escapeLabel(label)).append("\"]\n"));
-        // Add invisible package-layout links here
-        var packageIds = new java.util.ArrayList<>(packageNodeIds.values());
-
-        for (int i = 0; i < packageIds.size() - 1; i++) {
+        packageLabels.forEach((pkgNodeId, pkgLabel) -> {
             mermaid.append("  ")
-                    .append(packageIds.get(i))
-                    .append(" ~~~ ")
-                    .append(packageIds.get(i + 1))
+                    .append(pkgNodeId)
+                    .append("[\"")
+                    .append(escapeLabel(pkgLabel))
+                    .append("\"]:::packageNode\n");
+            mermaid.append("  ")
+                    .append(rootId)
+                    .append(" -->|HAS_PACKAGE| ")
+                    .append(pkgNodeId)
                     .append("\n");
-        }
+
+            for (String typeNodeId : packageTypeIds.getOrDefault(pkgNodeId, List.of())) {
+                String typeLabel = typeLabels.get(typeNodeId);
+                String typeClass = resolveTypeClass(typeLabel);
+                mermaid.append("  ")
+                        .append(typeNodeId)
+                        .append("[\"")
+                        .append(escapeLabel(typeLabel))
+                        .append("\"]:::")
+                        .append(typeClass)
+                        .append("\n");
+                mermaid.append("  ")
+                        .append(pkgNodeId)
+                        .append(" -->|CONTAINS| ")
+                        .append(typeNodeId)
+                        .append("\n");
+            }
+        });
 
         edges.forEach(edge ->
                 mermaid.append("  ").append(edge).append("\n"));
@@ -142,6 +234,25 @@ public class ArchitectureDiagramService {
                 .toList();
 
         return new DiagramResponse("flowchart", scanId, mermaid.toString(), packages);
+    }
+
+    private String resolveTypeClass(String typeLabel) {
+        if (typeLabel == null) {
+            return "typeNode";
+        }
+        if (typeLabel.endsWith("(interface)")) {
+            return "interfaceNode";
+        }
+        if (typeLabel.endsWith("(enum)")) {
+            return "enumNode";
+        }
+        if (typeLabel.endsWith("(record)")) {
+            return "recordNode";
+        }
+        if (typeLabel.endsWith("(class)")) {
+            return "classNode";
+        }
+        return "typeNode";
     }
 
     private String value(Map<String, Object> row, String key) {

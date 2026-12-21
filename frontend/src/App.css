@@ -882,6 +882,40 @@ button:disabled {
     flex-shrink: 0;
 }
 
+.export-grid {
+    margin-top: 20px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 16px;
+}
+
+.export-card {
+    display: grid;
+    gap: 14px;
+    padding: 18px;
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: 10px;
+}
+
+.export-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #334155;
+    cursor: pointer;
+}
+
+.export-checkbox input {
+    width: auto;
+}
+
+.export-actions {
+    display: flex;
+    justify-content: flex-start;
+}
+
 @media (max-width: 1000px) {
     .architecture-layout {
         grid-template-columns: 1fr;

@@ -25,7 +25,7 @@ type Scan = {
     errorMessage: string | null;
 };
 
-type Tab = "projects" | "scans" | "architecture" | "error-analysis";
+type Tab = "projects" | "scans" | "architecture" | "error-analysis" | "exports";
 
 type CircularDependency = {
     packages: string[];
@@ -82,6 +82,7 @@ function App() {
         scanId: string;
         data: CircularDependencyResponse;
     } | null>(null);
+    const [exporting, setExporting] = useState(false);
     const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
     const [renameValue, setRenameValue] = useState("");
 
@@ -422,6 +423,39 @@ function App() {
         }
     }
 
+    async function exportMermaid() {
+        if (!selectedProjectId || !selectedScanId) return;
+
+        setError("");
+        setExporting(true);
+
+        try {
+            const url =
+                `/api/projects/${encodeURIComponent(selectedProjectId)}` +
+                `/scans/${encodeURIComponent(selectedScanId)}/diagrams/architecture`;
+
+            const data = await api<{mermaid: string}>(url);
+            const blob = new Blob([data.mermaid], {type: "text/plain;charset=utf-8"});
+            const objectUrl = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            const baseName = (selectedProject?.name ?? "architecture")
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, "-")
+                .replace(/^-|-$/g, "");
+
+            link.href = objectUrl;
+            link.download = `${baseName || "architecture"}-architecture.mmd`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(objectUrl);
+        } catch (e) {
+            setError(e instanceof Error ? e.message : "Could not export Mermaid chart");
+        } finally {
+            setExporting(false);
+        }
+    }
+
     async function refreshScans() {
         if (!selectedProjectId) return;
 
@@ -488,6 +522,7 @@ function App() {
                             ["scans", "Scan"],
                             ["architecture", "Architecture"],
                             ["error-analysis", "Error Analysis"],
+                            ["exports", "Exports"],
                         ] as const).map(([tab, label]) => (
                             <button
                                 key={tab}
@@ -515,6 +550,7 @@ function App() {
                                 {activeTab === "scans" && "Source scans"}
                                 {activeTab === "architecture" && "Architecture"}
                                 {activeTab === "error-analysis" && "Error Analysis"}
+                                {activeTab === "exports" && "Exports"}
                             </h1>
                             {!selectedProject && (
                                 <p>Select or create a project to get started.</p>
@@ -848,6 +884,60 @@ function App() {
                             ) : (
                                 <div className="empty-state">
                                     Select a completed scan to view error analysis.
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {activeTab === "exports" && (
+                        <section className="card">
+                            <div className="section-heading">
+                                <div>
+                                    <h2>Exports</h2>
+                                    <p className="muted">
+                                        Download architecture diagrams and structural reports for a completed scan.
+                                    </p>
+                                </div>
+                                <select
+                                    value={selectedScanId}
+                                    onChange={(event) => setSelectedScanId(event.target.value)}
+                                    disabled={scans.length === 0}
+                                    aria-label="Select scan for export"
+                                >
+                                    <option value="">Select a scan</option>
+                                    {scans.map((scan) => (
+                                        <option key={scan.scanId} value={scan.scanId}>
+                                            {scan.name || `Scan ${scan.scanId.substring(0, 8)}`} — {scan.status}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {selectedProjectId && selectedScanId
+                                && selectedScan?.status.toUpperCase() === "COMPLETED" ? (
+                                <div className="export-grid">
+                                    <div className="export-card">
+                                        <div>
+                                            <h3>Mermaid Chart (.mmd)</h3>
+                                            <p className="muted">
+                                                Horizontally stacked architecture diagram with packages, types, inheritance, implementations, and package dependencies.
+                                            </p>
+                                        </div>
+
+                                        <div className="export-actions">
+                                            <button
+                                                type="button"
+                                                onClick={() => void exportMermaid()}
+                                                disabled={exporting}
+                                            >
+                                                {exporting ? "Exporting…" : "Export to Mermaid chart"}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="empty-state">
+                                    Select a completed scan to export.
                                 </div>
                             )}
                         </section>
