@@ -95,7 +95,8 @@ public class ScanGraphWriter {
                                             m.startLine = $startLine,
                                             m.endLine = $endLine,
                                             m.parameterNames = $parameterNames,
-                                            m.parameterTypes = $parameterTypes
+                                            m.parameterTypes = $parameterTypes,
+                                            m.rawCalls = $rawCalls
                         """)
                 .bind(typeId).to("typeId")
                 .bind(methodId).to("methodId")
@@ -109,12 +110,15 @@ public class ScanGraphWriter {
                 .to("parameterNames")
                 .bind(method.parameters().stream().map(p -> p.type()).toList())
                 .to("parameterTypes")
+                .bind(method.calls())
+                .to("rawCalls")
                 .run();
     }
 
     public void completeScan(String scanId, int parsedFileCount) {
 
         createPackageDependencyEdges(scanId);
+        createMethodCallEdges(scanId);
         neo4jClient.query("""
                         MATCH (s:Scan {scanId: $scanId})
                         SET s.status = 'COMPLETED',
@@ -237,6 +241,24 @@ public class ScanGraphWriter {
                         SET relation.importCount = dependency.importCount
                         """)
                 .bind(dependencies).to("dependencies")
+                .run();
+    }
+
+    private void createMethodCallEdges(String scanId) {
+        neo4jClient.query("""
+                        MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(:Type)-[:DECLARES]->(caller:Method)
+                        UNWIND coalesce(caller.rawCalls, []) AS rawCall
+                        WITH caller,
+                             split(rawCall, '#')[0] AS targetTypeQname,
+                             split(rawCall, '#')[1] AS targetMethodName
+                        MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(targetType:Type {qualifiedName: targetTypeQname})
+                              -[:DECLARES]->(callee:Method {name: targetMethodName})
+                        WHERE caller.methodId <> callee.methodId
+                        MERGE (caller)-[:CALLS]->(callee)
+                        """)
+                .bind(scanId).to("scanId")
                 .run();
     }
 

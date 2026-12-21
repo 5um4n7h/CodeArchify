@@ -40,4 +40,13 @@ public class ScanGraphController {
     ) {
         return graphQueryService.getImpact(projectId, scanId, kind, nodeId);
     }
+
+    @GetMapping("/nodes/METHOD/{nodeId}/calls")
+    public ScanGraphQueryService.CallHierarchyResponse getMethodCallHierarchy(
+            @PathVariable String projectId,
+            @PathVariable String scanId,
+            @PathVariable String nodeId
+    ) {
+        return graphQueryService.getMethodCallHierarchy(projectId, scanId, nodeId);
+    }
 }

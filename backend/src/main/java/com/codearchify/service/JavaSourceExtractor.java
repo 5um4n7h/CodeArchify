@@ -9,9 +9,14 @@ import org.springframework.stereotype.Component;
 import com.codearchify.dto.ParsedParameter;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.ImportDeclaration;
+import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.NameExpr;
+import com.github.javaparser.ast.expr.ThisExpr;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import com.github.javaparser.ast.NodeList;
@@ -67,11 +72,27 @@ public class JavaSourceExtractor {
 
         List<ParsedMethod> methods = new ArrayList<>();
         List<String> injectedTypes = new ArrayList<>();
+        Map<String, String> variableTypes = new HashMap<>();
 
         for (BodyDeclaration<?> member : type.getMembers()) {
             if (member instanceof FieldDeclaration field) {
                 String rawType = stripGenerics(field.getElementType().asString());
-                injectedTypes.add(resolveTypeName(rawType, packageName, imports));
+                String resolved = resolveTypeName(rawType, packageName, imports);
+                injectedTypes.add(resolved);
+                field.getVariables().forEach(v -> variableTypes.put(v.getNameAsString(), resolved));
+            } else if (member instanceof ConstructorDeclaration constructor) {
+                for (ParsedParameter param : extractParameters(constructor.getParameters())) {
+                    String rawType = stripGenerics(param.type());
+                    String resolved = resolveTypeName(rawType, packageName, imports);
+                    injectedTypes.add(resolved);
+                    variableTypes.put(param.name(), resolved);
+                }
+            }
+        }
+
+        for (BodyDeclaration<?> member : type.getMembers()) {
+            if (member instanceof FieldDeclaration) {
+                continue;
             } else if (member instanceof MethodDeclaration method) {
                 List<ParsedParameter> parameters = extractParameters(method.getParameters());
 
@@ -82,14 +103,11 @@ public class JavaSourceExtractor {
                         method.getTypeAsString(),
                         parameters,
                         lineOf(method),
-                        endLineOf(method)
+                        endLineOf(method),
+                        extractCalls(method, qualifiedName, packageName, imports, variableTypes)
                 ));
             } else if (member instanceof ConstructorDeclaration constructor) {
                 List<ParsedParameter> parameters = extractParameters(constructor.getParameters());
-                for (ParsedParameter param : parameters) {
-                    String rawType = stripGenerics(param.type());
-                    injectedTypes.add(resolveTypeName(rawType, packageName, imports));
-                }
 
                 methods.add(new ParsedMethod(
                         constructor.getNameAsString(),
@@ -98,7 +116,8 @@ public class JavaSourceExtractor {
                         "",
                         parameters,
                         lineOf(constructor),
-                        endLineOf(constructor)
+                        endLineOf(constructor),
+                        extractCalls(constructor, qualifiedName, packageName, imports, variableTypes)
                 ));
             }
         }
@@ -193,6 +212,34 @@ public class JavaSourceExtractor {
         return packageName.isBlank()
                 ? name
                 : packageName + "." + name;
+    }
+
+    private List<String> extractCalls(
+            Node bodyNode,
+            String currentTypeQualifiedName,
+            String packageName,
+            List<String> imports,
+            Map<String, String> variableTypes
+    ) {
+        return bodyNode.findAll(MethodCallExpr.class).stream()
+                .map(call -> {
+                    String methodName = call.getNameAsString();
+                    if (call.getScope().isEmpty() || call.getScope().get() instanceof ThisExpr) {
+                        return currentTypeQualifiedName + "#" + methodName;
+                    }
+                    if (call.getScope().get() instanceof NameExpr nameExpr) {
+                        String scopeName = nameExpr.getNameAsString();
+                        String targetType = variableTypes.getOrDefault(
+                                scopeName,
+                                resolveTypeName(scopeName, packageName, imports)
+                        );
+                        return targetType + "#" + methodName;
+                    }
+                    return null;
+                })
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
     }
 
     private String stripGenerics(String typeName) {

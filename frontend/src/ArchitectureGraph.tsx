@@ -67,6 +67,18 @@ type ImpactResponse = {
     directImpacts: ImpactItem[];
 };
 
+type CallItem = {
+    methodId: string;
+    methodName: string;
+    typeName: string;
+    signature: string;
+};
+
+type CallHierarchyResponse = {
+    calls: CallItem[];
+    calledBy: CallItem[];
+};
+
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 64;
 
@@ -315,6 +327,10 @@ export default function ArchitectureGraph({
         nodeId: string;
         data: ImpactResponse;
     } | null>(null);
+    const [callHierarchy, setCallHierarchy] = useState<{
+        nodeId: string;
+        data: CallHierarchyResponse;
+    } | null>(null);
     const expandedIds = useRef(new Set<string>());
 
     const baseUrl =
@@ -380,6 +396,31 @@ export default function ArchitectureGraph({
             })
             .catch(() => {
                 // Keep inspector functional even if impact fails
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [baseUrl, selectedNode]);
+
+    useEffect(() => {
+        if (!selectedNode || selectedNode.data.kind !== "METHOD") {
+            return;
+        }
+
+        let cancelled = false;
+        const nodeId = selectedNode.id;
+        const url = `${baseUrl}/nodes/METHOD/${encodeURIComponent(nodeId)}/calls`;
+
+        fetch(url)
+            .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Calls failed"))))
+            .then((data: CallHierarchyResponse) => {
+                if (!cancelled) {
+                    setCallHierarchy({nodeId, data});
+                }
+            })
+            .catch(() => {
+                // Keep inspector functional even if call hierarchy fails
             });
 
         return () => {
@@ -616,6 +657,60 @@ export default function ArchitectureGraph({
                                         </div>
                                     ) : (
                                         <p className="muted">Calculating impact…</p>
+                                    )}
+                                </>
+                            )}
+                            {selectedNode.data.kind === "METHOD" && (
+                                <>
+                                    <h4>Call Hierarchy</h4>
+                                    {callHierarchy?.nodeId === selectedNode.id ? (
+                                        <div className="blast-radius">
+                                            <div className="blast-summary">
+                                                <div>
+                                                    <strong>{callHierarchy.data.calls.length}</strong>
+                                                    <span>Calls</span>
+                                                </div>
+                                                <div>
+                                                    <strong>{callHierarchy.data.calledBy.length}</strong>
+                                                    <span>Called By</span>
+                                                </div>
+                                            </div>
+
+                                            {callHierarchy.data.calls.length > 0 && (
+                                                <>
+                                                    <h4>Calls (Forward)</h4>
+                                                    <div className="blast-list">
+                                                        {callHierarchy.data.calls.map((item) => (
+                                                            <div key={item.methodId} className="blast-item">
+                                                                <span className="mono">{item.methodName}()</span>
+                                                                <span className="blast-rel">{item.typeName}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </>
+                                            )}
+
+                                            {callHierarchy.data.calledBy.length > 0 && (
+                                                <>
+                                                    <h4>Called By (Reverse)</h4>
+                                                    <div className="blast-list">
+                                                        {callHierarchy.data.calledBy.map((item) => (
+                                                            <div key={item.methodId} className="blast-item">
+                                                                <span className="mono">{item.methodName}()</span>
+                                                                <span className="blast-rel">{item.typeName}</span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </>
+                                            )}
+
+                                            {callHierarchy.data.calls.length === 0
+                                                && callHierarchy.data.calledBy.length === 0 && (
+                                                <p className="muted">No internal method calls found.</p>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <p className="muted">Loading call hierarchy…</p>
                                     )}
                                 </>
                             )}

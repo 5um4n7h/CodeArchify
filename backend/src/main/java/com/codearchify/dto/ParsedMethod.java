@@ -9,5 +9,6 @@ public record ParsedMethod(
         String returnType,
         List<ParsedParameter> parameters,
         int startLine,
-        int endLine
+        int endLine,
+        List<String> calls
 ) {}

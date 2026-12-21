@@ -682,4 +682,87 @@ public class ScanGraphQueryService {
             List<ImpactItem> directImpacts
     ) {
     }
+
+    public CallHierarchyResponse getMethodCallHierarchy(
+            String projectId,
+            String scanId,
+            String methodId
+    ) {
+        Collection<Map<String, Object>> methodRows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        MATCH (scan)-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(:Type)
+                              -[:DECLARES]->(m:Method {methodId: $nodeId})
+                        RETURN m.methodId AS methodId
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(methodId).to("nodeId")
+                .fetch()
+                .all();
+
+        if (methodRows.isEmpty()) {
+            throw notFound("Method not found in this scan");
+        }
+
+        Collection<Map<String, Object>> forwardRows = neo4jClient.query("""
+                        MATCH (m:Method {methodId: $nodeId})-[:CALLS]->(callee:Method)
+                              <-[:DECLARES]-(t:Type)
+                        RETURN DISTINCT callee.methodId AS methodId,
+                               callee.name AS methodName,
+                               callee.signature AS signature,
+                               t.name AS typeName
+                        ORDER BY typeName, methodName
+                        """)
+                .bind(methodId).to("nodeId")
+                .fetch()
+                .all();
+
+        Collection<Map<String, Object>> reverseRows = neo4jClient.query("""
+                        MATCH (caller:Method)-[:CALLS]->(m:Method {methodId: $nodeId})
+                        MATCH (t:Type)-[:DECLARES]->(caller)
+                        RETURN DISTINCT caller.methodId AS methodId,
+                               caller.name AS methodName,
+                               caller.signature AS signature,
+                               t.name AS typeName
+                        ORDER BY typeName, methodName
+                        """)
+                .bind(methodId).to("nodeId")
+                .fetch()
+                .all();
+
+        return new CallHierarchyResponse(
+                toCallItems(forwardRows),
+                toCallItems(reverseRows)
+        );
+    }
+
+    private List<CallItem> toCallItems(Collection<Map<String, Object>> rows) {
+        List<CallItem> items = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            items.add(new CallItem(
+                    stringValue(row.get("methodId")),
+                    stringValue(row.get("methodName")),
+                    stringValue(row.get("typeName")),
+                    stringValue(row.get("signature"))
+            ));
+        }
+        return List.copyOf(items);
+    }
+
+    public record CallItem(
+            String methodId,
+            String methodName,
+            String typeName,
+            String signature
+    ) {
+    }
+
+    public record CallHierarchyResponse(
+            List<CallItem> calls,
+            List<CallItem> calledBy
+    ) {
+    }
 }
