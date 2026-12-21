@@ -489,6 +489,13 @@ button:disabled {
   color: #334155;
   background: #fff;
   border-color: #e2e8f0;
+  padding: 0;
+}
+
+.react-flow__controls-button svg {
+  fill: #334155;
+  width: 12px;
+  height: 12px;
 }
 
 .react-flow__controls button:hover {
