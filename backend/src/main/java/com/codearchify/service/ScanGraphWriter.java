@@ -43,13 +43,17 @@ public class ScanGraphWriter {
         String packageId = projectId + ":" + scanId + ":package:" + packageName;
         String typeId = projectId + ":" + scanId + ":type:" + type.qualifiedName();
 
+        String secondaryLabel = resolveTypeLabel(type.kind());
+        String setLabelClause = secondaryLabel == null ? "" : "\n                        SET t:" + secondaryLabel;
+
         neo4jClient.query("""
                         MATCH (s:Scan {scanId: $scanId})
                         MERGE (s)-[:HAS_PACKAGE]->(p:Package {packageId: $packageId})
                         SET p.name = $packageName,
                             p.qualifiedName = $packageName
                         
-                        MERGE (p)-[:CONTAINS]->(t:Type {typeId: $typeId})
+                        MERGE (p)-[:CONTAINS]->(t:Type {typeId: $typeId})""" + setLabelClause + """
+                        
                         SET t.name = $typeName,
                             t.qualifiedName = $qualifiedName,
                             t.kind = $kind,
@@ -80,6 +84,19 @@ public class ScanGraphWriter {
         for (ParsedMethod method : type.methods()) {
             writeMethod(typeId, method);
         }
+    }
+
+    private String resolveTypeLabel(String kind) {
+        if (kind == null) {
+            return null;
+        }
+        return switch (kind.toUpperCase()) {
+            case "CLASS" -> "Class";
+            case "INTERFACE" -> "Interface";
+            case "ENUM" -> "Enum";
+            case "RECORD" -> "Record";
+            default -> null;
+        };
     }
 
     private void writeMethod(String typeId, ParsedMethod method) {

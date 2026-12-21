@@ -528,7 +528,13 @@ export default function ArchitectureGraph({
                     {selectedNode ? (
                         <>
                             <h3>{selectedNode.data.label}</h3>
-                            <span className="inspector-kind">{selectedNode.data.kind}</span>
+                            <span className="inspector-kind">
+                                {selectedNode.data.kind === "TYPE"
+                                    ? (selectedNode.data.metadata.typeKind
+                                        ?? selectedNode.data.metadata.kind
+                                        ?? "CLASS")
+                                    : selectedNode.data.kind}
+                            </span>
 
                             {selectedNode.data.metadata.qualifiedName && (
                                 <p className="mono">
