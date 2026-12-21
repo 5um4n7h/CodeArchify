@@ -66,9 +66,13 @@ public class JavaSourceExtractor {
         }
 
         List<ParsedMethod> methods = new ArrayList<>();
+        List<String> injectedTypes = new ArrayList<>();
 
         for (BodyDeclaration<?> member : type.getMembers()) {
-            if (member instanceof MethodDeclaration method) {
+            if (member instanceof FieldDeclaration field) {
+                String rawType = stripGenerics(field.getElementType().asString());
+                injectedTypes.add(resolveTypeName(rawType, packageName, imports));
+            } else if (member instanceof MethodDeclaration method) {
                 List<ParsedParameter> parameters = extractParameters(method.getParameters());
 
                 methods.add(new ParsedMethod(
@@ -82,6 +86,10 @@ public class JavaSourceExtractor {
                 ));
             } else if (member instanceof ConstructorDeclaration constructor) {
                 List<ParsedParameter> parameters = extractParameters(constructor.getParameters());
+                for (ParsedParameter param : parameters) {
+                    String rawType = stripGenerics(param.type());
+                    injectedTypes.add(resolveTypeName(rawType, packageName, imports));
+                }
 
                 methods.add(new ParsedMethod(
                         constructor.getNameAsString(),
@@ -131,6 +139,7 @@ public class JavaSourceExtractor {
                 extendedTypes,
                 implementedTypes,
                 packageImports,
+                injectedTypes.stream().distinct().toList(),
                 filePath.replace('\\', '/'),
                 lineOf(type),
                 endLineOf(type),
@@ -184,6 +193,11 @@ public class JavaSourceExtractor {
         return packageName.isBlank()
                 ? name
                 : packageName + "." + name;
+    }
+
+    private String stripGenerics(String typeName) {
+        int angleBracket = typeName.indexOf('<');
+        return angleBracket >= 0 ? typeName.substring(0, angleBracket).trim() : typeName.trim();
     }
 
     private String typeKind(TypeDeclaration<?> type) {

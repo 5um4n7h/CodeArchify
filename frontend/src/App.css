@@ -718,6 +718,170 @@ button:disabled {
     color: #0f172a;
 }
 
+.scan-progress {
+    margin-top: 16px;
+    display: grid;
+    gap: 8px;
+}
+
+.scan-progress-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    color: #475569;
+}
+
+.progress-track {
+    height: 8px;
+    overflow: hidden;
+    background: #e2e8f0;
+    border-radius: 999px;
+}
+
+.progress-fill {
+    height: 100%;
+    background: #2867c7;
+    transition: width 150ms ease;
+}
+
+.analysis-list {
+    margin-top: 20px;
+    display: grid;
+    gap: 12px;
+}
+
+.analysis-group {
+    border: 1px solid #dbe3ee;
+    border-radius: 8px;
+    background: #f8fafc;
+    overflow: hidden;
+}
+
+.analysis-group summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.analysis-body {
+    padding: 14px 16px;
+    background: white;
+    border-top: 1px solid #e2e8f0;
+}
+
+.analysis-cycles {
+    display: grid;
+    gap: 10px;
+}
+
+.analysis-cycle {
+    padding: 12px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 6px;
+}
+
+.cycle-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 4px;
+}
+
+.cycle-path {
+    font-weight: 600;
+    color: #92400e;
+    overflow-wrap: anywhere;
+}
+
+.cycle-explanation {
+    font-size: 13px;
+    color: #475569;
+    line-height: 1.45;
+}
+
+.badge-danger {
+    color: #991b1b;
+    background: #fee2e2;
+}
+
+.badge-warning {
+    color: #92400e;
+    background: #fef3c7;
+}
+
+.badge-success {
+    color: #065f46;
+    background: #d1fae5;
+}
+
+.blast-radius {
+    display: grid;
+    gap: 10px;
+}
+
+.blast-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.blast-summary > div {
+    display: grid;
+    place-items: center;
+    gap: 3px;
+    padding: 8px;
+    background: #f8fafc;
+    border: 1px solid #dbe3ee;
+    border-radius: 7px;
+}
+
+.blast-summary strong {
+    font-size: 16px;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.blast-summary > div > span:last-child {
+    font-size: 11px;
+    color: #64748b;
+}
+
+.blast-list {
+    display: grid;
+    gap: 6px;
+}
+
+.blast-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+}
+
+.blast-item .mono {
+    overflow-wrap: anywhere;
+}
+
+.blast-rel {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #475569;
+    flex-shrink: 0;
+}
+
 @media (max-width: 1000px) {
     .architecture-layout {
         grid-template-columns: 1fr;

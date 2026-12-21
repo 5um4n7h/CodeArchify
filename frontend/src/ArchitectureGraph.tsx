@@ -53,6 +53,20 @@ type GraphState = {
     edges: Edge[];
 };
 
+type ImpactItem = {
+    id: string;
+    name: string;
+    kind: string;
+    relation: string;
+};
+
+type ImpactResponse = {
+    directCount: number;
+    indirectCount: number;
+    riskLevel: "LOW" | "MEDIUM" | "HIGH";
+    directImpacts: ImpactItem[];
+};
+
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 64;
 
@@ -297,6 +311,10 @@ export default function ArchitectureGraph({
     const [error, setError] = useState("");
     const [selectedNode, setSelectedNode] =
         useState<Node<GraphNodeData> | null>(null);
+    const [impact, setImpact] = useState<{
+        nodeId: string;
+        data: ImpactResponse;
+    } | null>(null);
     const expandedIds = useRef(new Set<string>());
 
     const baseUrl =
@@ -338,6 +356,36 @@ export default function ArchitectureGraph({
             cancelled = true;
         };
     }, [baseUrl]);
+
+    useEffect(() => {
+        if (
+            !selectedNode
+            || selectedNode.data.kind !== "TYPE"
+        ) {
+            return;
+        }
+
+        let cancelled = false;
+        const nodeId = selectedNode.id;
+        const url =
+            `${baseUrl}/nodes/${encodeURIComponent(selectedNode.data.kind)}` +
+            `/${encodeURIComponent(nodeId)}/impact`;
+
+        fetch(url)
+            .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Impact failed"))))
+            .then((data: ImpactResponse) => {
+                if (!cancelled) {
+                    setImpact({nodeId, data});
+                }
+            })
+            .catch(() => {
+                // Keep inspector functional even if impact fails
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [baseUrl, selectedNode]);
 
     async function expandNode(node: Node<GraphNodeData>) {
         if (expandedIds.current.has(node.id)) return;
@@ -517,6 +565,57 @@ export default function ArchitectureGraph({
                                                     </div>
                                                 ))}
                                         </div>
+                                    )}
+                                </>
+                            )}
+
+                            {selectedNode.data.kind === "TYPE" && (
+                                <>
+                                    <h4>Blast Radius</h4>
+                                    {impact?.nodeId === selectedNode.id ? (
+                                        <div className="blast-radius">
+                                            <div className="blast-summary">
+                                                <div>
+                                                    <strong>{impact.data.directCount}</strong>
+                                                    <span>Direct</span>
+                                                </div>
+                                                <div>
+                                                    <strong>{impact.data.indirectCount}</strong>
+                                                    <span>Indirect</span>
+                                                </div>
+                                                <div>
+                                                    <span
+                                                        className={`count-badge ${
+                                                            impact.data.riskLevel === "HIGH"
+                                                                ? "badge-danger"
+                                                                : impact.data.riskLevel === "MEDIUM"
+                                                                    ? "badge-warning"
+                                                                    : "badge-success"
+                                                        }`}
+                                                    >
+                                                        {impact.data.riskLevel}
+                                                    </span>
+                                                    <span>Risk</span>
+                                                </div>
+                                            </div>
+
+                                            {impact.data.directImpacts.length > 0 ? (
+                                                <div className="blast-list">
+                                                    {impact.data.directImpacts.map((item) => (
+                                                        <div key={item.id} className="blast-item">
+                                                            <span className="mono">{item.name}</span>
+                                                            <span className="blast-rel">
+                                                                {item.relation}
+                                                            </span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <p className="muted">No direct dependents.</p>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <p className="muted">Calculating impact…</p>
                                     )}
                                 </>
                             )}

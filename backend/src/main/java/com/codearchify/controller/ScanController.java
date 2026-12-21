@@ -1,12 +1,14 @@
 package com.codearchify.controller;
 
 
+import com.codearchify.service.ScanProgressService;
 import com.codearchify.service.ScanQueryService;
 import com.codearchify.service.ScanService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.net.URI;
 import java.util.List;
@@ -16,13 +18,16 @@ import java.util.List;
 public class ScanController {
     private final ScanService scanService;
     private final ScanQueryService scanQueryService;
+    private final ScanProgressService scanProgressService;
 
     public ScanController(
             ScanService scanService,
-            ScanQueryService scanQueryService
+            ScanQueryService scanQueryService,
+            ScanProgressService scanProgressService
     ) {
         this.scanService = scanService;
         this.scanQueryService = scanQueryService;
+        this.scanProgressService = scanProgressService;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -57,6 +62,15 @@ public class ScanController {
             @PathVariable String scanId
     ) {
         return scanQueryService.getScan(projectId, scanId);
+    }
+
+    @GetMapping(path = "/{scanId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamScanProgress(
+            @PathVariable String projectId,
+            @PathVariable String scanId
+    ) {
+        scanQueryService.getScan(projectId, scanId);
+        return scanProgressService.subscribe(scanId);
     }
 
 

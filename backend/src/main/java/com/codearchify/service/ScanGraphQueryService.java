@@ -490,4 +490,196 @@ public class ScanGraphQueryService {
         }
         return 0;
     }
+
+    public ImpactResponse getImpact(
+            String projectId,
+            String scanId,
+            String kind,
+            String nodeId
+    ) {
+        if (!"TYPE".equalsIgnoreCase(kind)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Impact analysis is supported for TYPE"
+            );
+        }
+        return getTypeImpact(projectId, scanId, nodeId);
+    }
+
+    private ImpactResponse getTypeImpact(
+            String projectId,
+            String scanId,
+            String typeId
+    ) {
+        Collection<Map<String, Object>> targetRows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                              -[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(target:Type {typeId: $nodeId})
+                        WHERE scan.status = 'COMPLETED'
+                        RETURN target.qualifiedName AS qualifiedName
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(typeId).to("nodeId")
+                .fetch()
+                .all();
+
+        if (targetRows.isEmpty()) {
+            throw notFound("Type not found in this scan");
+        }
+
+        String qualifiedName = stringValue(targetRows.iterator().next().get("qualifiedName"));
+        if (qualifiedName == null || qualifiedName.isBlank()) {
+            return new ImpactResponse(0, 0, "LOW", List.of());
+        }
+
+        Collection<Map<String, Object>> directRows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                              -[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(other:Type)
+                        WHERE scan.status = 'COMPLETED'
+                          AND other.typeId <> $nodeId
+                          AND (
+                              $qname IN coalesce(other.extendedTypes, [])
+                              OR $qname IN coalesce(other.implementedTypes, [])
+                              OR $qname IN coalesce(other.injectedTypes, [])
+                              OR $qname IN coalesce(other.imports, [])
+                          )
+                        RETURN other.typeId AS id,
+                               other.name AS name,
+                               other.kind AS kind,
+                               other.qualifiedName AS qualifiedName,
+                               CASE
+                                   WHEN $qname IN coalesce(other.extendedTypes, []) THEN 'EXTENDS'
+                                   WHEN $qname IN coalesce(other.implementedTypes, []) THEN 'IMPLEMENTS'
+                                   WHEN $qname IN coalesce(other.injectedTypes, []) THEN 'INJECTS'
+                                   ELSE 'IMPORTS'
+                               END AS relation
+                        ORDER BY name
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(typeId).to("nodeId")
+                .bind(qualifiedName).to("qname")
+                .fetch()
+                .all();
+
+        List<ImpactItem> directImpacts = new ArrayList<>();
+        List<String> directQualifiedNames = new ArrayList<>();
+        Set<String> directIds = new LinkedHashSet<>();
+
+        for (Map<String, Object> row : directRows) {
+            String id = stringValue(row.get("id"));
+            if (id == null || !directIds.add(id)) {
+                continue;
+            }
+            directImpacts.add(new ImpactItem(
+                    id,
+                    stringValue(row.get("name")),
+                    stringValue(row.get("kind")),
+                    stringValue(row.get("relation"))
+            ));
+            String qname = stringValue(row.get("qualifiedName"));
+            if (qname != null && !qname.isBlank()) {
+                directQualifiedNames.add(qname);
+            }
+        }
+
+        int indirectCount = 0;
+        if (!directQualifiedNames.isEmpty()) {
+            Collection<Map<String, Object>> indirectRows = neo4jClient.query("""
+                            MATCH (:Project {projectId: $projectId})
+                                  -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                                  -[:HAS_PACKAGE]->(:Package)
+                                  -[:CONTAINS]->(indirect:Type)
+                            WHERE scan.status = 'COMPLETED'
+                              AND indirect.typeId <> $nodeId
+                              AND NOT indirect.typeId IN $directIds
+                              AND any(dq IN $directQnames WHERE
+                                  dq IN coalesce(indirect.extendedTypes, [])
+                                  OR dq IN coalesce(indirect.implementedTypes, [])
+                                  OR dq IN coalesce(indirect.injectedTypes, [])
+                                  OR dq IN coalesce(indirect.imports, [])
+                              )
+                            RETURN count(DISTINCT indirect) AS indirectCount
+                            """)
+                    .bind(projectId).to("projectId")
+                    .bind(scanId).to("scanId")
+                    .bind(typeId).to("nodeId")
+                    .bind(new ArrayList<>(directIds)).to("directIds")
+                    .bind(directQualifiedNames).to("directQnames")
+                    .fetch()
+                    .all();
+
+            if (!indirectRows.isEmpty()) {
+                indirectCount = intValue(indirectRows.iterator().next().get("indirectCount"));
+            }
+        }
+
+        int maxDirectInScan = getMaxDirectImpactInScan(projectId, scanId);
+
+        return new ImpactResponse(
+                directImpacts.size(),
+                indirectCount,
+                dynamicRiskLevel(directImpacts.size(), indirectCount, maxDirectInScan),
+                List.copyOf(directImpacts)
+        );
+    }
+
+    private int getMaxDirectImpactInScan(String projectId, String scanId) {
+        Collection<Map<String, Object>> rows = neo4jClient.query("""
+                        MATCH (:Project {projectId: $projectId})
+                              -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                              -[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(target:Type)
+                        WHERE scan.status = 'COMPLETED'
+                        OPTIONAL MATCH (scan)-[:HAS_PACKAGE]->(:Package)
+                                       -[:CONTAINS]->(other:Type)
+                        WHERE other.typeId <> target.typeId
+                          AND (
+                              target.qualifiedName IN coalesce(other.extendedTypes, [])
+                              OR target.qualifiedName IN coalesce(other.implementedTypes, [])
+                              OR target.qualifiedName IN coalesce(other.injectedTypes, [])
+                              OR target.qualifiedName IN coalesce(other.imports, [])
+                          )
+                        WITH target, count(DISTINCT other) AS directCount
+                        RETURN coalesce(max(directCount), 0) AS maxDirect
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .fetch()
+                .all();
+
+        return rows.isEmpty()
+                ? 0
+                : intValue(rows.iterator().next().get("maxDirect"));
+    }
+
+    private String dynamicRiskLevel(int directCount, int indirectCount, int maxDirectInScan) {
+        int total = directCount + indirectCount;
+        if (total == 0 || maxDirectInScan == 0) {
+            return "LOW";
+        }
+        double ratio = (double) directCount / maxDirectInScan;
+        if (ratio >= 0.7) {
+            return "HIGH";
+        }
+        if (ratio >= 0.35 || indirectCount >= maxDirectInScan) {
+            return "MEDIUM";
+        }
+        return "LOW";
+    }
+
+    public record ImpactItem(String id, String name, String kind, String relation) {
+    }
+
+    public record ImpactResponse(
+            int directCount,
+            int indirectCount,
+            String riskLevel,
+            List<ImpactItem> directImpacts
+    ) {
+    }
 }

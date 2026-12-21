@@ -25,11 +25,33 @@ type Scan = {
     errorMessage: string | null;
 };
 
-type Tab = "projects" | "scans" | "architecture";
+type Tab = "projects" | "scans" | "architecture" | "error-analysis";
+
+type CircularDependency = {
+    packages: string[];
+    hops: {from: string; to: string; importCount: number}[];
+    explanation: string;
+    runtimeRisk: boolean;
+    severityLabel: string;
+};
+
+type CircularDependencyResponse = {
+    cycleCount: number;
+    cycles: CircularDependency[];
+};
 
 type RenameTarget =
     | {kind: "project"; id: string}
     | {kind: "scan"; id: string};
+
+type ScanProgress = {
+    scanId: string;
+    status: string;
+    parsedFiles: number;
+    totalFiles: number;
+    percentage: number;
+    errorMessage: string | null;
+};
 
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
     const response = await fetch(url, options);
@@ -54,7 +76,12 @@ function App() {
 
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
+    const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
     const [activeTab, setActiveTab] = useState<Tab>("projects");
+    const [circularDeps, setCircularDeps] = useState<{
+        scanId: string;
+        data: CircularDependencyResponse;
+    } | null>(null);
     const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
     const [renameValue, setRenameValue] = useState("");
 
@@ -259,6 +286,42 @@ function App() {
         };
     }, [selectedProjectId]);
 
+    useEffect(() => {
+        if (
+            activeTab !== "error-analysis"
+            || !selectedProjectId
+            || !selectedScanId
+            || selectedScan?.status.toUpperCase() !== "COMPLETED"
+        ) {
+            return;
+        }
+
+        let cancelled = false;
+
+        api<CircularDependencyResponse>(
+            `/api/projects/${encodeURIComponent(selectedProjectId)}` +
+            `/scans/${encodeURIComponent(selectedScanId)}/analysis/circular-dependencies`,
+        )
+            .then((result) => {
+                if (!cancelled) {
+                    setCircularDeps({scanId: selectedScanId, data: result});
+                }
+            })
+            .catch((e: unknown) => {
+                if (!cancelled) {
+                    setError(
+                        e instanceof Error
+                            ? e.message
+                            : "Could not load circular dependencies",
+                    );
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTab, selectedProjectId, selectedScanId, selectedScan?.status]);
+
     async function createProject(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         setError("");
@@ -295,6 +358,8 @@ function App() {
             return;
         }
 
+        const form = event.currentTarget;
+
         setError("");
         setBusy(true);
 
@@ -309,12 +374,50 @@ function App() {
 
             await loadScans(selectedProjectId);
             setSelectedScanId(result.scanId);
-            setActiveTab("architecture");
-            event.currentTarget.reset();
+            setScanProgress({
+                scanId: result.scanId,
+                status: result.status,
+                parsedFiles: 0,
+                totalFiles: 0,
+                percentage: 0,
+                errorMessage: null,
+            });
+            form.reset();
             setZipFile(null);
+
+            const projectId = selectedProjectId;
+            const source = new EventSource(
+                `/api/projects/${encodeURIComponent(projectId)}/scans/${encodeURIComponent(result.scanId)}/events`,
+            );
+
+            source.addEventListener("progress", (progressEvent) => {
+                const data = JSON.parse(progressEvent.data) as ScanProgress;
+                setScanProgress(data);
+
+                if (data.status === "COMPLETED" || data.status === "FAILED") {
+                    source.close();
+                    void loadScans(projectId);
+                    if (data.status === "COMPLETED") {
+                        setActiveTab("architecture");
+                    } else if (data.errorMessage) {
+                        setError(data.errorMessage);
+                    }
+                    setBusy(false);
+                    window.setTimeout(() => {
+                        setScanProgress((current) =>
+                            current?.scanId === data.scanId ? null : current,
+                        );
+                    }, 3000);
+                }
+            });
+
+            source.onerror = () => {
+                source.close();
+                void loadScans(projectId);
+                setBusy(false);
+            };
         } catch (e) {
             setError(e instanceof Error ? e.message : "Could not upload ZIP");
-        } finally {
             setBusy(false);
         }
     }
@@ -384,12 +487,18 @@ function App() {
                             ["projects", "Project"],
                             ["scans", "Scan"],
                             ["architecture", "Architecture"],
+                            ["error-analysis", "Error Analysis"],
                         ] as const).map(([tab, label]) => (
                             <button
                                 key={tab}
                                 type="button"
                                 className={`nav-item ${activeTab === tab ? "active" : ""}`}
-                                onClick={() => setActiveTab(tab)}
+                                onClick={() => {
+                                    setActiveTab(tab);
+                                    if (tab !== "scans") {
+                                        setScanProgress(null);
+                                    }
+                                }}
                             >
                                 {label}
                             </button>
@@ -405,6 +514,7 @@ function App() {
                                 {activeTab === "projects" && "Projects"}
                                 {activeTab === "scans" && "Source scans"}
                                 {activeTab === "architecture" && "Architecture"}
+                                {activeTab === "error-analysis" && "Error Analysis"}
                             </h1>
                             {!selectedProject && (
                                 <p>Select or create a project to get started.</p>
@@ -524,6 +634,25 @@ function App() {
                                         {busy ? "Scanning…" : "Upload and scan"}
                                     </button>
                                 </form>
+
+                                {scanProgress && (
+                                    <div className="scan-progress" aria-live="polite">
+                                        <div className="scan-progress-header">
+                                            <span>{scanProgress.status}</span>
+                                            <span>
+                                                {scanProgress.totalFiles > 0
+                                                    ? `${scanProgress.parsedFiles} / ${scanProgress.totalFiles} files (${scanProgress.percentage}%)`
+                                                    : "Preparing…"}
+                                            </span>
+                                        </div>
+                                        <div className="progress-track">
+                                            <div
+                                                className="progress-fill"
+                                                style={{width: `${scanProgress.percentage}%`}}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
                             </section>
 
                             <section className="card">
@@ -628,6 +757,97 @@ function App() {
                             ) : (
                                 <div className="empty-state">
                                     Select a completed scan to explore its graph.
+                                </div>
+                            )}
+                        </section>
+                    )}
+
+                    {activeTab === "error-analysis" && (
+                        <section className="card">
+                            <div className="section-heading">
+                                <div>
+                                    <h2>Error Analysis</h2>
+                                    <p className="muted">
+                                        Inspect structural issues detected in a completed scan.
+                                    </p>
+                                </div>
+                                <select
+                                    value={selectedScanId}
+                                    onChange={(event) => setSelectedScanId(event.target.value)}
+                                    disabled={scans.length === 0}
+                                    aria-label="Select scan for error analysis"
+                                >
+                                    <option value="">Select a scan</option>
+                                    {scans.map((scan) => (
+                                        <option key={scan.scanId} value={scan.scanId}>
+                                            {scan.name || `Scan ${scan.scanId.substring(0, 8)}`} — {scan.status}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            {selectedProjectId && selectedScanId
+                                && selectedScan?.status.toUpperCase() === "COMPLETED" ? (
+                                <div className="analysis-list">
+                                    <details className="analysis-group" open>
+                                        <summary>
+                                            <span>Circular dependencies</span>
+                                            <span
+                                                className={`count-badge ${
+                                                    (circularDeps?.scanId === selectedScanId
+                                                        ? circularDeps.data.cycleCount
+                                                        : 0) > 0
+                                                        ? "badge-warning"
+                                                        : "badge-success"
+                                                }`}
+                                            >
+                                                {circularDeps?.scanId === selectedScanId
+                                                    ? circularDeps.data.cycleCount
+                                                    : "…"}
+                                            </span>
+                                        </summary>
+
+                                        <div className="analysis-body">
+                                            {circularDeps?.scanId !== selectedScanId ? (
+                                                <p className="muted">Analyzing dependencies…</p>
+                                            ) : circularDeps.data.cycleCount === 0 ? (
+                                                <p className="muted">
+                                                    No circular package dependencies detected.
+                                                </p>
+                                            ) : (
+                                                <div className="analysis-cycles">
+                                                    {circularDeps.data.cycles.map((cycle) => (
+                                                        <div
+                                                            key={cycle.packages.join("->")}
+                                                            className="analysis-cycle"
+                                                        >
+                                                            <div className="cycle-header">
+                                                                <p className="cycle-path mono">
+                                                                    {cycle.packages.join(" → ")}
+                                                                </p>
+                                                                <span
+                                                                    className={`count-badge ${
+                                                                        cycle.runtimeRisk
+                                                                            ? "badge-danger"
+                                                                            : "badge-success"
+                                                                    }`}
+                                                                >
+                                                                    {cycle.severityLabel}
+                                                                </span>
+                                                            </div>
+                                                            <p className="cycle-explanation">
+                                                                {cycle.explanation}
+                                                            </p>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </details>
+                                </div>
+                            ) : (
+                                <div className="empty-state">
+                                    Select a completed scan to view error analysis.
                                 </div>
                             )}
                         </section>

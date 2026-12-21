@@ -10,6 +10,7 @@ public record ParsedType(
         List<String> extendedTypes,
         List<String> implementedTypes,
         List<String> imports,
+        List<String> injectedTypes,
         String filePath,
         int startLine,
         int endLine,

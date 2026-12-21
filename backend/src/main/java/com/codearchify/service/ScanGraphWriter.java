@@ -58,7 +58,8 @@ public class ScanGraphWriter {
                             t.endLine = $endLine,
                             t.extendedTypes = $extendedTypes,
                             t.implementedTypes = $implementedTypes,
-                            t.imports = $imports
+                            t.imports = $imports,
+                            t.injectedTypes = $injectedTypes
                         """)
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("packageId")
@@ -73,6 +74,7 @@ public class ScanGraphWriter {
                 .bind(type.extendedTypes()).to("extendedTypes")
                 .bind(type.implementedTypes()).to("implementedTypes")
                 .bind(type.imports()).to("imports")
+                .bind(type.injectedTypes()).to("injectedTypes")
                 .run();
 
         for (ParsedMethod method : type.methods()) {

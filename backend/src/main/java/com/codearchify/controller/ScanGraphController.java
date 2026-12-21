@@ -30,4 +30,14 @@ public class ScanGraphController {
     ) {
         return graphQueryService.getChildren(projectId, scanId, kind, nodeId);
     }
+
+    @GetMapping("/nodes/{kind}/{nodeId}/impact")
+    public ScanGraphQueryService.ImpactResponse getImpact(
+            @PathVariable String projectId,
+            @PathVariable String scanId,
+            @PathVariable String kind,
+            @PathVariable String nodeId
+    ) {
+        return graphQueryService.getImpact(projectId, scanId, kind, nodeId);
+    }
 }
