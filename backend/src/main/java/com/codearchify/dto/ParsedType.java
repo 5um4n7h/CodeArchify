@@ -9,6 +9,7 @@ public record ParsedType(
         String kind,
         List<String> extendedTypes,
         List<String> implementedTypes,
+        List<String> imports,
         String filePath,
         int startLine,
         int endLine,

@@ -17,6 +17,8 @@ type GraphNodeMetadata = {
     typeKind?: string;
     methodKind?: string;
     signature?: string;
+    qualifiedName?: string;
+    imports?: string[];
 };
 
 type GraphNodeData = {
@@ -214,6 +216,8 @@ export default function ArchitectureGraph({
         edges: [],
     });
     const [error, setError] = useState("");
+    const [selectedNode, setSelectedNode] =
+        useState<Node<GraphNodeData> | null>(null);
     const expandedIds = useRef(new Set<string>());
 
     const baseUrl =
@@ -328,22 +332,59 @@ export default function ArchitectureGraph({
         <section>
             {error && <p role="alert">{error}</p>}
 
-            <div style={{height: "70vh", border: "1px solid #d8dee8"}}>
-                <ReactFlow
-                    nodes={graphState.nodes}
-                    edges={graphState.edges}
-                    onNodeClick={(_, node) => {
-                        void expandNode(node);
-                    }}
-                    fitView
-                >
-                    <Background/>
-                    <Controls/>
-                    <FitGraph
-                        nodeCount={graphState.nodes.length}
-                        edgeCount={graphState.edges.length}
-                    />
-                </ReactFlow>
+            <div className="architecture-layout">
+                <div style={{height: "70vh", border: "1px solid #d8dee8"}}>
+                    <ReactFlow
+                        nodes={graphState.nodes}
+                        edges={graphState.edges}
+                        onNodeClick={(_, node) => {
+                            setSelectedNode(node);
+                            void expandNode(node);
+                        }}
+                        fitView
+                    >
+                        <Background/>
+                        <Controls/>
+                        <FitGraph
+                            nodeCount={graphState.nodes.length}
+                            edgeCount={graphState.edges.length}
+                        />
+                    </ReactFlow>
+                </div>
+
+                <aside className="node-inspector">
+                    {selectedNode ? (
+                        <>
+                            <h3>{selectedNode.data.label}</h3>
+                            <p className="mono">{selectedNode.data.kind}</p>
+
+                            {selectedNode.data.metadata.qualifiedName && (
+                                <p className="mono">
+                                    {selectedNode.data.metadata.qualifiedName}
+                                </p>
+                            )}
+
+                            <h4>Imports</h4>
+                            {(selectedNode.data.metadata.imports ?? []).length > 0 ? (
+                                <ul>
+                                    {(selectedNode.data.metadata.imports ?? []).map(
+                                        (importName) => (
+                                            <li key={importName} className="mono">
+                                                {importName}
+                                            </li>
+                                        ),
+                                    )}
+                                </ul>
+                            ) : (
+                                <p className="muted">No imports found.</p>
+                            )}
+                        </>
+                    ) : (
+                        <p className="muted">
+                            Click a package or type to inspect its imports.
+                        </p>
+                    )}
+                </aside>
             </div>
 
             <p>Click a package or type box to expand the static structure.</p>

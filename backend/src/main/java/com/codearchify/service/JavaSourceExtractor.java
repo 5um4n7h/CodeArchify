@@ -31,8 +31,15 @@ public class JavaSourceExtractor {
                 .map(ImportDeclaration::getNameAsString)
                 .toList();
 
+        List<String> packageImports = unit.getImports().stream()
+                .filter(importDecl -> !importDecl.isStatic())
+                .map(importDecl -> importDecl.getNameAsString()
+                        + (importDecl.isAsterisk() ? ".*" : ""))
+                .distinct()
+                .toList();
+
         for (TypeDeclaration<?> type : unit.getTypes()) {
-            collectType(type, packageName, "", filePath, imports, result);
+            collectType(type, packageName, "", filePath, imports, result,packageImports);
         }
 
         return result;
@@ -44,7 +51,8 @@ public class JavaSourceExtractor {
             String parentQualifiedName,
             String filePath,
             List<String> imports,
-            List<ParsedType> result
+            List<ParsedType> result,
+            List<String> packageImports
     ) {
         String name = type.getNameAsString();
 
@@ -122,6 +130,7 @@ public class JavaSourceExtractor {
                 typeKind(type),
                 extendedTypes,
                 implementedTypes,
+                packageImports,
                 filePath.replace('\\', '/'),
                 lineOf(type),
                 endLineOf(type),
@@ -132,7 +141,7 @@ public class JavaSourceExtractor {
         // Include nested class/interface/enum/record declarations.
         for (BodyDeclaration<?> member : type.getMembers()) {
             if (member instanceof TypeDeclaration<?> nestedType) {
-                collectType(nestedType, packageName, qualifiedName, filePath, imports, result);
+                collectType(nestedType, packageName, qualifiedName, filePath, imports, result, packageImports);
             }
         }
     }

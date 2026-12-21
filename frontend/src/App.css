@@ -532,3 +532,43 @@ button:disabled {
     justify-content: flex-end;
     gap: 8px;
 }
+
+.architecture-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    gap: 16px;
+}
+
+.node-inspector {
+    min-height: 70vh;
+    box-sizing: border-box;
+    padding: 16px;
+    overflow: auto;
+    background: white;
+    border: 1px solid #d8dee8;
+    border-radius: 8px;
+}
+
+.node-inspector h3,
+.node-inspector h4 {
+    margin-top: 0;
+}
+
+.node-inspector ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
+}
+
+.node-inspector li + li {
+    margin-top: 8px;
+}
+
+@media (max-width: 1000px) {
+    .architecture-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .node-inspector {
+        min-height: 180px;
+    }
+}

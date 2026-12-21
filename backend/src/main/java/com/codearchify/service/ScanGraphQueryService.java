@@ -11,8 +11,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Locale;
 
 @Service
@@ -33,10 +35,11 @@ public class ScanGraphQueryService {
                               (scan:Scan {scanId: $scanId})
                         WHERE scan.status = 'COMPLETED'
                         OPTIONAL MATCH (scan)-[:HAS_PACKAGE]->(pkg:Package)
+                        OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
                         RETURN project.name AS projectName,
                                pkg.packageId AS packageId,
-                               pkg.name AS packageName
-                        ORDER BY packageName
+                               pkg.name AS packageName,
+                               collect(DISTINCT type.imports) AS importedLists
                         """)
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
@@ -65,6 +68,14 @@ public class ScanGraphQueryService {
                         )
                 )));
 
+        Set<String> internalPackageNames = new LinkedHashSet<>();
+        for (Map<String, Object> row : rows) {
+            String packageName = stringValue(row.get("packageName"));
+            if (packageName != null && !packageName.isBlank()) {
+                internalPackageNames.add(packageName);
+            }
+        }
+
         for (Map<String, Object> row : rows) {
             String packageId = stringValue(row.get("packageId"));
 
@@ -74,6 +85,11 @@ public class ScanGraphQueryService {
             }
 
             String packageName = stringValue(row.get("packageName"));
+            List<String> internalImports = internalImports(
+                    row.get("importedLists"),
+                    internalPackageNames,
+                    packageName
+            );
 
             packageNodes.putIfAbsent(packageId, new GraphNode(
                     packageId,
@@ -82,7 +98,8 @@ public class ScanGraphQueryService {
                     false,
                     Map.of(
                             "kind", "PACKAGE",
-                            "name", packageName
+                            "name", packageName,
+                            "imports", internalImports
                     )
 
             ));
@@ -92,7 +109,7 @@ public class ScanGraphQueryService {
                     rootId,
                     packageId,
                     "HAS_PACKAGE"
-            ));
+           ));
         }
 
         nodes.addAll(packageNodes.values());
@@ -134,7 +151,8 @@ public class ScanGraphQueryService {
                         RETURN pkg.packageId AS parentId,
                                type.typeId AS childId,
                                type.name AS childName,
-                               type.kind AS childKind
+                               type.kind AS childKind,
+                               type.imports AS imports
                         ORDER BY childName
                         """)
                 .bind(projectId).to("projectId")
@@ -162,6 +180,8 @@ public class ScanGraphQueryService {
             String childName = stringValue(row.get("childName"));
             String childKind = stringValue(row.get("childKind"));
 
+            List<String> imports = stringList(row.get("imports"));
+
             nodes.add(new GraphNode(
                     childId,
                     childKind == null
@@ -172,7 +192,8 @@ public class ScanGraphQueryService {
                     Map.of(
                             "kind", "TYPE",
                             "typeKind", childKind == null ? "UNKNOWN" : childKind,
-                            "name", childName
+                            "name", childName,
+                            "imports", imports
                     )
             ));
 
@@ -280,6 +301,7 @@ public class ScanGraphQueryService {
                                related.name AS relatedName,
                                related.kind AS relatedKind,
                                related.qualifiedName AS qualifiedName,
+                               related.imports AS imports,
                                relation.label AS relation
                         """)
                 .bind(projectId).to("projectId")
@@ -296,6 +318,7 @@ public class ScanGraphQueryService {
             String relatedKind = stringValue(row.get("relatedKind"));
             String relation = stringValue(row.get("relation"));
             String qualifiedName = stringValue(row.get("qualifiedName"));
+            List<String> imports = stringList(row.get("imports"));
 
             if (relatedId == null) {
                 continue;
@@ -310,7 +333,8 @@ public class ScanGraphQueryService {
                             "kind", "TYPE",
                             "typeKind", relatedKind == null ? "TYPE" : relatedKind,
                             "name", relatedName,
-                            "qualifiedName", qualifiedName
+                            "qualifiedName", qualifiedName,
+                            "imports", imports
                     )
             ));
 
@@ -425,4 +449,58 @@ public class ScanGraphQueryService {
 
         return new GraphResponse(nodes, edges);
     }
+
+    private List<String> stringList(Object value) {
+        if (!(value instanceof Collection<?> values)) {
+            return List.of();
+        }
+
+        List<String> result = new ArrayList<>();
+        for (Object item : values) {
+            if (item == null) {
+                continue;
+            }
+
+            if (item instanceof Collection<?> nested) {
+                for (Object nestedItem : nested) {
+                    if (nestedItem != null) {
+                        result.add(nestedItem.toString());
+                    }
+                }
+            } else {
+                result.add(item.toString());
+            }
+        }
+
+        return result.stream().distinct().toList();
+    }
+
+    private List<String> internalImports(
+            Object importedLists,
+            Set<String> internalPackageNames,
+            String sourcePackageName
+    ) {
+        List<String> imports = stringList(importedLists);
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+
+        for (String importedName : imports) {
+            if (sourcePackageName != null
+                    && importedName.equals(sourcePackageName)) {
+                continue;
+            }
+
+            boolean internal = internalPackageNames.stream().anyMatch(packageName ->
+                    importedName.equals(packageName)
+                            || importedName.startsWith(packageName + ".")
+                            || packageName.startsWith(importedName.replace(".*", "") + ".")
+            );
+
+            if (internal) {
+                result.add(importedName);
+            }
+        }
+
+        return List.copyOf(result);
+    }
+
 }
