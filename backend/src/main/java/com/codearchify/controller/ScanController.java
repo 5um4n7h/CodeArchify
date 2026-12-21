@@ -3,7 +3,6 @@ package com.codearchify.controller;
 
 import com.codearchify.service.ScanQueryService;
 import com.codearchify.service.ScanService;
-import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;

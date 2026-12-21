@@ -155,10 +155,6 @@ public class ScanGraphWriter {
 
         // Only imports resolving to types in this scan are included.
         Map<String, String> typePackageByQualifiedName = new java.util.HashMap<>();
-        for (Map<String, Object> row : typeRows) {
-            Object importsValue = row.get("imports");
-            // handled below; this loop builds type-to-package lookup separately
-        }
 
         Collection<Map<String, Object>> typePackageRows = neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->

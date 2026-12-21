@@ -439,7 +439,7 @@ export default function ArchitectureGraph({
                     {selectedNode ? (
                         <>
                             <h3>{selectedNode.data.label}</h3>
-                            <p className="mono">{selectedNode.data.kind}</p>
+                            <span className="inspector-kind">{selectedNode.data.kind}</span>
 
                             {selectedNode.data.metadata.qualifiedName && (
                                 <p className="mono">
@@ -523,13 +523,11 @@ export default function ArchitectureGraph({
                         </>
                     ) : (
                         <p className="muted">
-                            Click a package or type to inspect its imports.
+                            Select a node to inspect its details.
                         </p>
                     )}
                 </aside>
             </div>
-
-            <p>Click a package or type box to expand the static structure.</p>
         </section>
     );
 }

@@ -63,22 +63,6 @@ function App() {
     );
     const selectedScan = scans.find((scan) => scan.scanId === selectedScanId);
 
-    async function loadProjects() {
-        try {
-            const result = await api<Project[]>("/api/projects");
-            setProjects(result);
-
-            setSelectedProjectId((current) => {
-                if (current && result.some((project) => project.projectId === current)) {
-                    return current;
-                }
-                return result[0]?.projectId ?? "";
-            });
-        } catch (e) {
-            setError(e instanceof Error ? e.message : "Could not load projects");
-        }
-    }
-
     async function loadScans(projectId: string) {
         const result = await api<Scan[]>(
             `/api/projects/${encodeURIComponent(projectId)}/scans`,
@@ -223,15 +207,32 @@ function App() {
     }
 
     useEffect(() => {
-        void loadProjects();
-        // Load once when the app starts.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        let cancelled = false;
+
+        api<Project[]>("/api/projects")
+            .then((result) => {
+                if (cancelled) return;
+
+                setProjects(result);
+                setSelectedProjectId((current) => {
+                    if (current && result.some((project) => project.projectId === current)) {
+                        return current;
+                    }
+                    return result[0]?.projectId ?? "";
+                });
+            })
+            .catch((e: unknown) => {
+                if (!cancelled) {
+                    setError(e instanceof Error ? e.message : "Could not load projects");
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     useEffect(() => {
-        setScans([]);
-        setSelectedScanId("");
-
         if (!selectedProjectId) return;
 
         let cancelled = false;
@@ -275,6 +276,8 @@ function App() {
 
             setProjects((current) => [project, ...current]);
             setSelectedProjectId(project.projectId);
+            setScans([]);
+            setSelectedScanId("");
             setProjectName("");
             setProjectDescription("");
         } catch (e) {
@@ -340,7 +343,11 @@ function App() {
                         <span>Current project</span>
                         <select
                             value={selectedProjectId}
-                            onChange={(event) => setSelectedProjectId(event.target.value)}
+                            onChange={(event) => {
+                                setSelectedProjectId(event.target.value);
+                                setScans([]);
+                                setSelectedScanId("");
+                            }}
                         >
                             <option value="">Select a project</option>
                             {projects.map((project) => (
@@ -388,26 +395,20 @@ function App() {
                             </button>
                         ))}
                     </nav>
-
-                    <div className="drawer-footer">
-                        {selectedProject ? selectedProject.name : "No project selected"}
-                    </div>
                 </aside>
 
                 <main className="main-content">
                     <header className="page-header">
                         <div>
-                            <p className="eyebrow">CODE ARCHITECTURE INTELLIGENCE</p>
+                            <p className="eyebrow">Code Architecture Intelligence</p>
                             <h1>
                                 {activeTab === "projects" && "Projects"}
                                 {activeTab === "scans" && "Source scans"}
                                 {activeTab === "architecture" && "Architecture"}
                             </h1>
-                            <p>
-                                {selectedProject
-                                    ? `Project: ${selectedProject.name}`
-                                    : "Select or create a project to get started."}
-                            </p>
+                            {!selectedProject && (
+                                <p>Select or create a project to get started.</p>
+                            )}
                         </div>
 
                         {activeTab === "scans" && (
@@ -553,7 +554,6 @@ function App() {
                                                     <span>
                                                         <strong>{scan.name || `Scan ${scan.scanId.substring(0, 8)}`}</strong>
                                                         <small>{scan.status}</small>
-                                                        <small className="mono">{scan.scanId}</small>
                                                     </span>
                                                     <span className="muted">
                                                         {scan.parsedFileCount ?? 0} files

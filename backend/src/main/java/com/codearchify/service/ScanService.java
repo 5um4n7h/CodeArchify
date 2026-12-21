@@ -1,6 +1,5 @@
 package com.codearchify.service;
 
-import com.codearchify.controller.ScanController;
 import com.codearchify.repository.ProjectRepository;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.Problem;
