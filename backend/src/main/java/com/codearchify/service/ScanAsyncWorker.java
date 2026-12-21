@@ -18,10 +18,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -58,15 +59,6 @@ public class ScanAsyncWorker {
         int parsedJavaFiles = 0;
 
         try {
-            totalJavaFiles = countJavaEntries(zipPath);
-            progressService.sendProgress(new ScanProgressEvent(
-                    scanId, "RUNNING", 0, totalJavaFiles, 0, null
-            ));
-
-            if (totalJavaFiles == 0) {
-                throw new IllegalArgumentException("ZIP contains no parseable Java files");
-            }
-
             int entries = 0;
             long totalBytes = 0;
             byte[] buffer = new byte[8192];
@@ -109,6 +101,15 @@ public class ScanAsyncWorker {
                     entry = zip.getNextEntry();
                 }
             }
+
+            totalJavaFiles = javaSources.size();
+            if (totalJavaFiles == 0) {
+                throw new IllegalArgumentException("ZIP contains no parseable Java files");
+            }
+
+            progressService.sendProgress(new ScanProgressEvent(
+                    scanId, "RUNNING", 0, totalJavaFiles, 0, null
+            ));
 
             List<List<ParsedType>> parsedFiles = parseInParallel(javaSources);
             List<ParsedType> allTypes = parsedFiles.stream()
@@ -158,22 +159,30 @@ public class ScanAsyncWorker {
 
     private List<List<ParsedType>> parseInParallel(List<JavaSourceEntry> javaSources) {
         int concurrency = resolveParseConcurrency();
-        Semaphore limiter = new Semaphore(concurrency);
+        BlockingQueue<JavaParser> parserPool = new ArrayBlockingQueue<>(concurrency);
+        for (int i = 0; i < concurrency; i++) {
+            parserPool.add(new JavaParser(
+                    new ParserConfiguration()
+                            .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+                            .setAttributeComments(false)
+            ));
+        }
         log.info("Parsing {} Java files with concurrency={}", javaSources.size(), concurrency);
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<CompletableFuture<List<ParsedType>>> futures = javaSources.stream()
                     .map(entry -> CompletableFuture.supplyAsync(() -> {
+                        JavaParser parser = null;
                         try {
-                            limiter.acquire();
-                            try {
-                                return parseSingleFile(entry);
-                            } finally {
-                                limiter.release();
-                            }
+                            parser = parserPool.take();
+                            return parseSingleFile(parser, entry);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                             throw new IllegalStateException("Interrupted while parsing " + entry.entryName(), e);
+                        } finally {
+                            if (parser != null) {
+                                parserPool.offer(parser);
+                            }
                         }
                     }, executor))
                     .toList();
@@ -184,11 +193,7 @@ public class ScanAsyncWorker {
         }
     }
 
-    private List<ParsedType> parseSingleFile(JavaSourceEntry entry) {
-        JavaParser parser = new JavaParser(
-                new ParserConfiguration()
-                        .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
-        );
+    private List<ParsedType> parseSingleFile(JavaParser parser, JavaSourceEntry entry) {
         var result = parser.parse(entry.sourceCode());
         if (!result.isSuccessful()) {
             String details = result.getProblems().stream()
