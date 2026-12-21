@@ -2,6 +2,12 @@ spring:
   application:
     name: CodeArchify
 
+  jmx:
+    enabled: false
+  main:
+    lazy-initialization: true
+    banner-mode: off
+
   neo4j:
     uri: ${NEO4J_URI:neo4j+s://9f622b18.databases.neo4j.io}
     authentication:
