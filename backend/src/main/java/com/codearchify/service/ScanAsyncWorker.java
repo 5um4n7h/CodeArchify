@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.dto.ParsedType;
 import com.codearchify.service.ScanProgressService.ScanProgressEvent;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
@@ -14,7 +15,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -28,16 +35,12 @@ public class ScanAsyncWorker {
     private static final int MAX_ENTRIES = 5_000;
     private static final long MAX_TOTAL_BYTES = 50L * 1024 * 1024;
     private static final long MAX_ENTRY_BYTES = 5L * 1024 * 1024;
+    private static final int MAX_PARSE_THREADS = 5;
     private static final Logger log = LoggerFactory.getLogger(ScanAsyncWorker.class);
 
     private final JavaSourceExtractor sourceExtractor;
     private final ScanGraphWriter graphWriter;
     private final ScanProgressService progressService;
-
-    private final JavaParser javaParser = new JavaParser(
-            new ParserConfiguration()
-                    .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
-    );
 
     public ScanAsyncWorker(
             JavaSourceExtractor sourceExtractor,
@@ -67,6 +70,7 @@ public class ScanAsyncWorker {
             int entries = 0;
             long totalBytes = 0;
             byte[] buffer = new byte[8192];
+            List<JavaSourceEntry> javaSources = new ArrayList<>();
 
             try (var zip = new ZipInputStream(Files.newInputStream(zipPath))) {
                 ZipEntry entry = zip.getNextEntry();
@@ -95,27 +99,9 @@ public class ScanAsyncWorker {
                     }
 
                     if (source != null) {
-                        var result = javaParser.parse(source.toString(StandardCharsets.UTF_8));
-                        if (!result.isSuccessful()) {
-                            String details = result.getProblems().stream()
-                                    .map(Problem::getVerboseMessage)
-                                    .collect(Collectors.joining(System.lineSeparator()));
-                            throw new IllegalArgumentException(
-                                    "Could not parse Java file " + entry.getName() + ":" +
-                                            System.lineSeparator() + details
-                            );
-                        }
-
-                        var compilationUnit = result.getResult().orElseThrow();
-                        parsedJavaFiles++;
-
-                        for (var type : sourceExtractor.extract(compilationUnit, entry.getName())) {
-                            graphWriter.writeType(projectId, scanId, type);
-                        }
-
-                        int percentage = (parsedJavaFiles * 100) / totalJavaFiles;
-                        progressService.sendProgress(new ScanProgressEvent(
-                                scanId, "RUNNING", parsedJavaFiles, totalJavaFiles, percentage, null
+                        javaSources.add(new JavaSourceEntry(
+                                entry.getName(),
+                                source.toString(StandardCharsets.UTF_8)
                         ));
                     }
 
@@ -123,6 +109,18 @@ public class ScanAsyncWorker {
                     entry = zip.getNextEntry();
                 }
             }
+
+            List<List<ParsedType>> parsedFiles = parseInParallel(javaSources);
+            List<ParsedType> allTypes = parsedFiles.stream()
+                    .flatMap(List::stream)
+                    .toList();
+
+            parsedJavaFiles = parsedFiles.size();
+            graphWriter.writeTypes(scanId, allTypes);
+
+            progressService.sendProgress(new ScanProgressEvent(
+                    scanId, "RUNNING", parsedJavaFiles, totalJavaFiles, 100, null
+            ));
 
             graphWriter.completeScan(scanId, parsedJavaFiles);
             progressService.sendProgress(new ScanProgressEvent(
@@ -156,6 +154,70 @@ public class ScanAsyncWorker {
             }
             return count;
         }
+    }
+
+    private List<List<ParsedType>> parseInParallel(List<JavaSourceEntry> javaSources) {
+        int concurrency = resolveParseConcurrency();
+        Semaphore limiter = new Semaphore(concurrency);
+        log.info("Parsing {} Java files with concurrency={}", javaSources.size(), concurrency);
+
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<CompletableFuture<List<ParsedType>>> futures = javaSources.stream()
+                    .map(entry -> CompletableFuture.supplyAsync(() -> {
+                        try {
+                            limiter.acquire();
+                            try {
+                                return parseSingleFile(entry);
+                            } finally {
+                                limiter.release();
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException("Interrupted while parsing " + entry.entryName(), e);
+                        }
+                    }, executor))
+                    .toList();
+
+            return futures.stream()
+                    .map(CompletableFuture::join)
+                    .toList();
+        }
+    }
+
+    private List<ParsedType> parseSingleFile(JavaSourceEntry entry) {
+        JavaParser parser = new JavaParser(
+                new ParserConfiguration()
+                        .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+        );
+        var result = parser.parse(entry.sourceCode());
+        if (!result.isSuccessful()) {
+            String details = result.getProblems().stream()
+                    .map(Problem::getVerboseMessage)
+                    .collect(Collectors.joining(System.lineSeparator()));
+            throw new IllegalArgumentException(
+                    "Could not parse Java file " + entry.entryName() + ":" +
+                            System.lineSeparator() + details
+            );
+        }
+
+        var compilationUnit = result.getResult().orElseThrow();
+        return sourceExtractor.extract(compilationUnit, entry.entryName());
+    }
+
+    private int resolveParseConcurrency() {
+        Runtime rt = Runtime.getRuntime();
+        long maxHeap = rt.maxMemory();
+        long usedHeap = rt.totalMemory() - rt.freeMemory();
+        double usedRatio = maxHeap > 0 ? (double) usedHeap / maxHeap : 0.0;
+
+        if (usedRatio > 0.75) {
+            return 1;
+        }
+        int cores = rt.availableProcessors();
+        return Math.max(2, Math.min(cores, MAX_PARSE_THREADS));
+    }
+
+    private record JavaSourceEntry(String entryName, String sourceCode) {
     }
 
     private boolean isJavaEntry(ZipEntry entry) {
