@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,9 +16,11 @@ import java.util.Map;
 @Service
 public class CouplingMetricsService {
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
-    public CouplingMetricsService(Neo4jClient neo4jClient) {
+    public CouplingMetricsService(Neo4jClient neo4jClient, Neo4jReadRetry neo4jReadRetry) {
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public CouplingMetricsResponse getCouplingMetrics(
@@ -30,7 +33,7 @@ public class CouplingMetricsService {
 
         Collection<Map<String, Object>> rows;
         if ("PACKAGE".equals(normalizedKind)) {
-            rows = neo4jClient.query("""
+            rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                             MATCH (:Project {projectId: $projectId})
                                   -[:HAS_SCAN]->(:Scan {scanId: $scanId, status: 'COMPLETED'})
                                   -[:HAS_PACKAGE]->(p:Package {packageId: $nodeId})
@@ -43,9 +46,9 @@ public class CouplingMetricsService {
                     .bind(scanId).to("scanId")
                     .bind(nodeId).to("nodeId")
                     .fetch()
-                    .all();
+                    .all());
         } else if ("TYPE".equals(normalizedKind)) {
-            rows = neo4jClient.query("""
+            rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                             MATCH (:Project {projectId: $projectId})
                                   -[:HAS_SCAN]->(:Scan {scanId: $scanId, status: 'COMPLETED'})
                                   -[:HAS_PACKAGE]->(:Package)
@@ -61,7 +64,7 @@ public class CouplingMetricsService {
                     .bind(scanId).to("scanId")
                     .bind(nodeId).to("nodeId")
                     .fetch()
-                    .all();
+                    .all());
         } else {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,

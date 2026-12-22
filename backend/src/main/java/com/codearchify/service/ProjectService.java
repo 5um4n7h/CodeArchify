@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.entity.Project;
 import com.codearchify.repository.ProjectRepository;
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -17,13 +18,16 @@ import java.util.UUID;
 public class ProjectService {
     private final ProjectRepository repository;
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
     public ProjectService(
             ProjectRepository repository,
-            Neo4jClient neo4jClient
+            Neo4jClient neo4jClient,
+            Neo4jReadRetry neo4jReadRetry
     ) {
         this.repository = repository;
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public Project create(String userId, String name, String description) {
@@ -39,15 +43,15 @@ public class ProjectService {
     }
 
     public List<Project> findAllByUserId(String userId) {
-        return repository.findAllByUserId(userId);
+        return neo4jReadRetry.execute(() -> repository.findAllByUserId(userId));
     }
 
     public Optional<Project> findByIdAndUserId(String projectId, String userId) {
-        return repository.findByProjectIdAndUserId(projectId, userId);
+        return neo4jReadRetry.execute(() -> repository.findByProjectIdAndUserId(projectId, userId));
     }
 
     public void requireOwnedProject(String projectId, String userId) {
-        if (!repository.existsByProjectIdAndUserId(projectId, userId)) {
+        if (!neo4jReadRetry.execute(() -> repository.existsByProjectIdAndUserId(projectId, userId))) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Project not found"

@@ -24,6 +24,10 @@ spring:
       max-request-size: 25MB
 
 app:
+  neo4j:
+    read-retry:
+      max-attempts: ${NEO4J_READ_RETRY_MAX_ATTEMPTS:3}
+      wait-duration: ${NEO4J_READ_RETRY_WAIT_DURATION:200ms}
   jwt:
     secret: ${JWT_SECRET:DpzVfUujadBFE7iyG2DlWnYKVF41AEY11CMdgWL0+60=}
   rate-limit:

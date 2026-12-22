@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.entity.User;
 import com.codearchify.repository.UserRepository;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -26,15 +27,18 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtEncoder jwtEncoder;
+    private final Neo4jReadRetry neo4jReadRetry;
 
     public AuthService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
-            JwtEncoder jwtEncoder
+            JwtEncoder jwtEncoder,
+            Neo4jReadRetry neo4jReadRetry
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtEncoder = jwtEncoder;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public AuthResponse signupOrLogin(String suppliedUsername, String password) {
@@ -57,7 +61,7 @@ public class AuthService {
             );
         }
 
-        User user = userRepository.findByUsername(username).orElse(null);
+        User user = neo4jReadRetry.execute(() -> userRepository.findByUsername(username)).orElse(null);
         if (user == null) {
             user = createUser(username, password);
         } else if (!passwordEncoder.matches(password, user.getPasswordHash())) {

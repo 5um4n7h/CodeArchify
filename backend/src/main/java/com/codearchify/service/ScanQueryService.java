@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.repository.ProjectRepository;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
@@ -13,19 +14,22 @@ import java.util.Map;
 public class ScanQueryService {
     private final Neo4jClient neo4jClient;
     private final ProjectRepository projectRepository;
+    private final Neo4jReadRetry neo4jReadRetry;
 
     public ScanQueryService(
             Neo4jClient neo4jClient,
-            ProjectRepository projectRepository
+            ProjectRepository projectRepository,
+            Neo4jReadRetry neo4jReadRetry
     ) {
         this.neo4jClient = neo4jClient;
         this.projectRepository = projectRepository;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public List<ScanResponse> getScans(String projectId) {
         requireProject(projectId);
 
-        return neo4jClient.query("""
+        return neo4jReadRetry.execute(() -> neo4jClient.query("""
                                          MATCH (p:Project {projectId: $projectId})-[:HAS_SCAN]->(s:Scan)
                                          RETURN s.scanId AS scanId,
                         coalesce(s.name, 'Scan') AS name,
@@ -39,6 +43,7 @@ public class ScanQueryService {
                 .bind(projectId).to("projectId")
                 .fetch()
                 .all()
+        )
                 .stream()
                 .map(this::toResponse)
                 .toList();
@@ -47,7 +52,7 @@ public class ScanQueryService {
     public ScanResponse getScan(String projectId, String scanId) {
         requireProject(projectId);
 
-        Map<String, Object> row = neo4jClient.query("""
+        Map<String, Object> row = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (p:Project {projectId: $projectId})-[:HAS_SCAN]->(s:Scan {scanId: $scanId})
                         RETURN s.scanId AS scanId,
                         coalesce(s.name, 'Scan') AS name,
@@ -61,6 +66,7 @@ public class ScanQueryService {
                 .bind(scanId).to("scanId")
                 .fetch()
                 .one()
+        )
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Scan not found for this project"
@@ -70,7 +76,7 @@ public class ScanQueryService {
     }
 
     private void requireProject(String projectId) {
-        if (!projectRepository.existsById(projectId)) {
+        if (!neo4jReadRetry.execute(() -> projectRepository.existsById(projectId))) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND, "Project not found"
             );

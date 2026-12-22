@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.entity.User;
 import com.codearchify.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +12,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.time.Duration;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,7 +35,12 @@ class AuthServiceTest {
         userRepository = mock(UserRepository.class);
         passwordEncoder = new BCryptPasswordEncoder(4);
         jwtEncoder = mock(JwtEncoder.class);
-        authService = new AuthService(userRepository, passwordEncoder, jwtEncoder);
+        authService = new AuthService(
+                userRepository,
+                passwordEncoder,
+                jwtEncoder,
+                new Neo4jReadRetry(1, Duration.ZERO)
+        );
 
         Instant now = Instant.now();
         when(jwtEncoder.encode(any(JwtEncoderParameters.class))).thenReturn(

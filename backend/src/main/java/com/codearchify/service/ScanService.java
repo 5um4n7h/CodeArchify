@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.repository.ProjectRepository;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
@@ -18,23 +19,26 @@ import java.util.UUID;
 public class ScanService {
     private final ProjectRepository projectRepository;
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
     private final ScanGraphWriter graphWriter;
     private final ScanAsyncWorker scanAsyncWorker;
 
     public ScanService(
             ProjectRepository projectRepository,
             Neo4jClient neo4jClient,
+            Neo4jReadRetry neo4jReadRetry,
             ScanGraphWriter graphWriter,
             ScanAsyncWorker scanAsyncWorker
     ) {
         this.projectRepository = projectRepository;
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
         this.graphWriter = graphWriter;
         this.scanAsyncWorker = scanAsyncWorker;
     }
 
     public ScanSubmission submit(String projectId, MultipartFile archive) {
-        if (!projectRepository.existsById(projectId)) {
+        if (!neo4jReadRetry.execute(() -> projectRepository.existsById(projectId))) {
             throw new IllegalArgumentException("Project not found: " + projectId);
         }
 
@@ -128,7 +132,7 @@ public class ScanService {
     }
 
     public void deleteScan(String projectId, String scanId) {
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (project:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                         RETURN scan.scanId AS scanId
@@ -136,7 +140,7 @@ public class ScanService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         if (rows.isEmpty()) {
             throw new ResponseStatusException(

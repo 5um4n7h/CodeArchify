@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.dto.GraphResponse;
 import com.codearchify.dto.GraphResponse.GraphEdge;
 import com.codearchify.dto.GraphResponse.GraphNode;
@@ -21,16 +22,18 @@ import java.util.Locale;
 @Service
 public class ScanGraphQueryService {
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
-    public ScanGraphQueryService(Neo4jClient neo4jClient) {
+    public ScanGraphQueryService(Neo4jClient neo4jClient, Neo4jReadRetry neo4jReadRetry) {
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     /**
      * Initial graph: project root and its packages.
      */
     public GraphResponse getInitialGraph(String projectId, String scanId) {
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (project:Project {projectId: $projectId})
                               -[:HAS_SCAN]->
                               (scan:Scan {scanId: $scanId})
@@ -45,7 +48,7 @@ public class ScanGraphQueryService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         if (rows.isEmpty()) {
             throw notFound("Completed scan not found for this project");
@@ -147,7 +150,7 @@ public class ScanGraphQueryService {
             String scanId,
             String packageId
     ) {
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (project:Project {projectId: $projectId})
                               -[:HAS_SCAN]->
                               (scan:Scan {scanId: $scanId})
@@ -166,7 +169,7 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
         if (rows.isEmpty()) {
             throw notFound("Package not found in this scan");
@@ -220,7 +223,7 @@ public class ScanGraphQueryService {
             String scanId,
             String typeId
     ) {
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (project:Project {projectId: $projectId})
                               -[:HAS_SCAN]->
                               (scan:Scan {scanId: $scanId})
@@ -240,7 +243,7 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(typeId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
         if (rows.isEmpty()) {
             throw notFound("Type not found in this scan");
@@ -286,7 +289,7 @@ public class ScanGraphQueryService {
             ));
         }
 
-        Collection<Map<String, Object>> relationRows = neo4jClient.query("""
+        Collection<Map<String, Object>> relationRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                         WHERE scan.status = 'COMPLETED'
@@ -315,7 +318,7 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(typeId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
         String sourceTypeId = typeId;
 
@@ -428,7 +431,7 @@ public class ScanGraphQueryService {
         metrics.put("sourceFileCount", 0);
         metrics.put("typeCounts", new HashMap<String, Integer>());
 
-        Collection<Map<String, Object>> metricRows = neo4jClient.query("""
+        Collection<Map<String, Object>> metricRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(pkg:Package {packageId: $packageId})
@@ -446,7 +449,7 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("packageId")
                 .fetch()
-                .all();
+                .all());
 
         if (!metricRows.isEmpty()) {
             Map<String, Object> row = metricRows.iterator().next();
@@ -455,7 +458,7 @@ public class ScanGraphQueryService {
             metrics.put("sourceFileCount", intValue(row.get("sourceFileCount")));
         }
 
-        Collection<Map<String, Object>> kindRows = neo4jClient.query("""
+        Collection<Map<String, Object>> kindRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(pkg:Package {packageId: $packageId})
@@ -468,7 +471,7 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(packageId).to("packageId")
                 .fetch()
-                .all();
+                .all());
 
         @SuppressWarnings("unchecked")
         Map<String, Integer> typeCounts =
@@ -511,7 +514,7 @@ public class ScanGraphQueryService {
             String scanId,
             String typeId
     ) {
-        Collection<Map<String, Object>> targetRows = neo4jClient.query("""
+        Collection<Map<String, Object>> targetRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(:Package)
@@ -523,7 +526,7 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(typeId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
         if (targetRows.isEmpty()) {
             throw notFound("Type not found in this scan");
@@ -534,7 +537,7 @@ public class ScanGraphQueryService {
             return new ImpactResponse(0, 0, "LOW", List.of());
         }
 
-        Collection<Map<String, Object>> directRows = neo4jClient.query("""
+        Collection<Map<String, Object>> directRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(:Package)
@@ -564,7 +567,7 @@ public class ScanGraphQueryService {
                 .bind(typeId).to("nodeId")
                 .bind(qualifiedName).to("qname")
                 .fetch()
-                .all();
+                .all());
 
         List<ImpactItem> directImpacts = new ArrayList<>();
         List<String> directQualifiedNames = new ArrayList<>();
@@ -589,7 +592,7 @@ public class ScanGraphQueryService {
 
         int indirectCount = 0;
         if (!directQualifiedNames.isEmpty()) {
-            Collection<Map<String, Object>> indirectRows = neo4jClient.query("""
+            Collection<Map<String, Object>> indirectRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                             MATCH (:Project {projectId: $projectId})
                                   -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                                   -[:HAS_PACKAGE]->(:Package)
@@ -611,7 +614,7 @@ public class ScanGraphQueryService {
                     .bind(new ArrayList<>(directIds)).to("directIds")
                     .bind(directQualifiedNames).to("directQnames")
                     .fetch()
-                    .all();
+                    .all());
 
             if (!indirectRows.isEmpty()) {
                 indirectCount = intValue(indirectRows.iterator().next().get("indirectCount"));
@@ -629,7 +632,7 @@ public class ScanGraphQueryService {
     }
 
     private int getMaxDirectImpactInScan(String projectId, String scanId) {
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(:Package)
@@ -650,7 +653,7 @@ public class ScanGraphQueryService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         return rows.isEmpty()
                 ? 0
@@ -688,7 +691,7 @@ public class ScanGraphQueryService {
             String scanId,
             String methodId
     ) {
-        Collection<Map<String, Object>> methodRows = neo4jClient.query("""
+        Collection<Map<String, Object>> methodRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                         WHERE scan.status = 'COMPLETED'
@@ -701,13 +704,13 @@ public class ScanGraphQueryService {
                 .bind(scanId).to("scanId")
                 .bind(methodId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
         if (methodRows.isEmpty()) {
             throw notFound("Method not found in this scan");
         }
 
-        Collection<Map<String, Object>> forwardRows = neo4jClient.query("""
+        Collection<Map<String, Object>> forwardRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (m:Method {methodId: $nodeId})-[:CALLS]->(callee:Method)
                               <-[:DECLARES]-(t:Type)
                         RETURN DISTINCT callee.methodId AS methodId,
@@ -718,9 +721,9 @@ public class ScanGraphQueryService {
                         """)
                 .bind(methodId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
-        Collection<Map<String, Object>> reverseRows = neo4jClient.query("""
+        Collection<Map<String, Object>> reverseRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (caller:Method)-[:CALLS]->(m:Method {methodId: $nodeId})
                         MATCH (t:Type)-[:DECLARES]->(caller)
                         RETURN DISTINCT caller.methodId AS methodId,
@@ -731,7 +734,7 @@ public class ScanGraphQueryService {
                         """)
                 .bind(methodId).to("nodeId")
                 .fetch()
-                .all();
+                .all());
 
         return new CallHierarchyResponse(
                 toCallItems(forwardRows),

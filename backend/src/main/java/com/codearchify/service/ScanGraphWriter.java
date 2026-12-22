@@ -1,6 +1,7 @@
 package com.codearchify.service;
 
 
+import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.dto.ParsedMethod;
 import com.codearchify.dto.ParsedType;
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -11,9 +12,11 @@ import java.util.*;
 @Service
 public class ScanGraphWriter {
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
-    public ScanGraphWriter(Neo4jClient neo4jClient) {
+    public ScanGraphWriter(Neo4jClient neo4jClient, Neo4jReadRetry neo4jReadRetry) {
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public void createScan(String projectId, String scanId, String name) {
@@ -269,14 +272,14 @@ public class ScanGraphWriter {
     }
 
     private void createPackageDependencyEdges(String scanId) {
-        Collection<Map<String, Object>> packageRows = neo4jClient.query("""
+        Collection<Map<String, Object>> packageRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(pkg:Package)
                         RETURN pkg.packageId AS packageId,
                                pkg.name AS packageName
                         """)
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         Map<String, String> packageIdByName = new java.util.HashMap<>();
         for (Map<String, Object> row : packageRows) {
@@ -286,7 +289,7 @@ public class ScanGraphWriter {
             );
         }
 
-        Collection<Map<String, Object>> typeRows = neo4jClient.query("""
+        Collection<Map<String, Object>> typeRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->
                               (source:Package)-[:CONTAINS]->(type:Type)
                         RETURN source.packageId AS sourcePackageId,
@@ -295,12 +298,12 @@ public class ScanGraphWriter {
                         """)
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         // Only imports resolving to types in this scan are included.
         Map<String, String> typePackageByQualifiedName = new java.util.HashMap<>();
 
-        Collection<Map<String, Object>> typePackageRows = neo4jClient.query("""
+        Collection<Map<String, Object>> typePackageRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->
                               (pkg:Package)-[:CONTAINS]->(type:Type)
                         RETURN type.qualifiedName AS qualifiedName,
@@ -308,7 +311,7 @@ public class ScanGraphWriter {
                         """)
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         for (Map<String, Object> row : typePackageRows) {
             typePackageByQualifiedName.put(

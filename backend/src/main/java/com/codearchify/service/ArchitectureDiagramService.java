@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,16 +16,18 @@ import java.util.List;
 @Service
 public class ArchitectureDiagramService {
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
-    public ArchitectureDiagramService(Neo4jClient neo4jClient) {
+    public ArchitectureDiagramService(Neo4jClient neo4jClient, Neo4jReadRetry neo4jReadRetry) {
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public DiagramResponse getArchitectureDiagram(
             String projectId,
             String scanId
     ) {
-        var rows = neo4jClient.query("""
+        var rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                                     MATCH (project:Project {projectId: $projectId})
                                           -[:HAS_SCAN]->
                                           (scan:Scan {scanId: $scanId})
@@ -48,7 +51,7 @@ public class ArchitectureDiagramService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         if (rows.isEmpty()) {
             throw new ResponseStatusException(
@@ -147,7 +150,7 @@ public class ArchitectureDiagramService {
         }
 
         // Package dependency edges
-        var pkgDepRows = neo4jClient.query("""
+        var pkgDepRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(src:Package)
                               -[r:DEPENDS_ON]->(dst:Package)
                         RETURN src.packageId AS srcId,
@@ -156,7 +159,7 @@ public class ArchitectureDiagramService {
                         """)
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         for (Map<String, Object> dep : pkgDepRows) {
             String srcNodeId = packageNodeIds.get(value(dep, "srcId"));

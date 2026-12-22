@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -15,16 +16,18 @@ import java.util.Map;
 @Service
 public class UnreachableCodeService {
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
-    public UnreachableCodeService(Neo4jClient neo4jClient) {
+    public UnreachableCodeService(Neo4jClient neo4jClient, Neo4jReadRetry neo4jReadRetry) {
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public UnreachableCodeResponse getUnreachableCode(
             String projectId,
             String scanId
     ) {
-        Collection<Map<String, Object>> scanRows = neo4jClient.query("""
+        Collection<Map<String, Object>> scanRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                         WHERE scan.status = 'COMPLETED'
@@ -33,7 +36,7 @@ public class UnreachableCodeService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         if (scanRows.isEmpty()) {
             throw new ResponseStatusException(
@@ -42,7 +45,7 @@ public class UnreachableCodeService {
             );
         }
 
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(pkg:Package)
@@ -85,7 +88,7 @@ public class UnreachableCodeService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         List<UnreachableMethod> items = rows.stream()
                 .map(row -> new UnreachableMethod(

@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.Neo4jReadRetry;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -17,16 +18,18 @@ import java.util.Map;
 @Service
 public class CircularDependencyService {
     private final Neo4jClient neo4jClient;
+    private final Neo4jReadRetry neo4jReadRetry;
 
-    public CircularDependencyService(Neo4jClient neo4jClient) {
+    public CircularDependencyService(Neo4jClient neo4jClient, Neo4jReadRetry neo4jReadRetry) {
         this.neo4jClient = neo4jClient;
+        this.neo4jReadRetry = neo4jReadRetry;
     }
 
     public CircularDependencyResponse getCircularDependencies(
             String projectId,
             String scanId
     ) {
-        Collection<Map<String, Object>> scanRows = neo4jClient.query("""
+        Collection<Map<String, Object>> scanRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                         WHERE scan.status = 'COMPLETED'
@@ -35,7 +38,7 @@ public class CircularDependencyService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         if (scanRows.isEmpty()) {
             throw new ResponseStatusException(
@@ -44,7 +47,7 @@ public class CircularDependencyService {
             );
         }
 
-        Collection<Map<String, Object>> rows = neo4jClient.query("""
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Project {projectId: $projectId})
                               -[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
                               -[:HAS_PACKAGE]->(start:Package)
@@ -55,7 +58,7 @@ public class CircularDependencyService {
                 .bind(projectId).to("projectId")
                 .bind(scanId).to("scanId")
                 .fetch()
-                .all();
+                .all());
 
         Map<String, CircularDependency> uniqueCycles = new LinkedHashMap<>();
 
@@ -157,7 +160,7 @@ public class CircularDependencyService {
      */
     private boolean hasRuntimeRisk(String scanId, List<CycleHop> hops) {
         for (CycleHop hop : hops) {
-            Collection<Map<String, Object>> classHops = neo4jClient.query("""
+            Collection<Map<String, Object>> classHops = neo4jReadRetry.execute(() -> neo4jClient.query("""
                             MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(fromPkg:Package {name: $fromPkg})
                                   -[:CONTAINS]->(fromType:Type)
                             MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(toPkg:Package {name: $toPkg})
@@ -170,7 +173,7 @@ public class CircularDependencyService {
                     .bind(hop.from()).to("fromPkg")
                     .bind(hop.to()).to("toPkg")
                     .fetch()
-                    .all();
+                    .all());
 
             long count = classHops.isEmpty()
                     ? 0
