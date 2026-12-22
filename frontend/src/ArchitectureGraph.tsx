@@ -79,6 +79,14 @@ type CallHierarchyResponse = {
     calledBy: CallItem[];
 };
 
+type CouplingMetricsResponse = {
+    nodeId: string;
+    nodeKind: string;
+    afferentCoupling: number;
+    efferentCoupling: number;
+    instability: number;
+};
+
 const NODE_WIDTH = 220;
 const NODE_HEIGHT = 64;
 
@@ -331,6 +339,10 @@ export default function ArchitectureGraph({
         nodeId: string;
         data: CallHierarchyResponse;
     } | null>(null);
+    const [coupling, setCoupling] = useState<{
+        nodeId: string;
+        data: CouplingMetricsResponse;
+    } | null>(null);
     const expandedIds = useRef(new Set<string>());
 
     const baseUrl =
@@ -404,6 +416,43 @@ export default function ArchitectureGraph({
     }, [baseUrl, selectedNode]);
 
     useEffect(() => {
+        if (
+            !selectedNode
+            || (selectedNode.data.kind !== "PACKAGE" && selectedNode.data.kind !== "TYPE")
+        ) {
+            return;
+        }
+
+        let cancelled = false;
+        const nodeId = selectedNode.id;
+        const analysisBase = baseUrl.replace(/\/graph$/, "/analysis");
+
+        fetch(
+            `${analysisBase}/coupling` +
+            `?nodeKind=${encodeURIComponent(selectedNode.data.kind)}` +
+            `&nodeId=${encodeURIComponent(nodeId)}`,
+        )
+            .then((res) => {
+                if (!res.ok) {
+                    throw new Error("Failed to load coupling metrics");
+                }
+                return res.json() as Promise<CouplingMetricsResponse>;
+            })
+            .then((data) => {
+                if (!cancelled) {
+                    setCoupling({nodeId, data});
+                }
+            })
+            .catch(() => {
+                // Keep inspector functional if coupling metrics fail
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [baseUrl, selectedNode]);
+
+    useEffect(() => {
         if (!selectedNode || selectedNode.data.kind !== "METHOD") {
             return;
         }
@@ -421,6 +470,43 @@ export default function ArchitectureGraph({
             })
             .catch(() => {
                 // Keep inspector functional even if call hierarchy fails
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [baseUrl, selectedNode]);
+
+    useEffect(() => {
+        if (
+            !selectedNode
+            || (selectedNode.data.kind !== "PACKAGE" && selectedNode.data.kind !== "TYPE")
+        ) {
+            return;
+        }
+
+        let cancelled = false;
+        const nodeId = selectedNode.id;
+        const analysisBase = baseUrl.replace(/\/graph$/, "/analysis");
+
+        fetch(
+            `${analysisBase}/coupling` +
+            `?nodeKind=${encodeURIComponent(selectedNode.data.kind)}` +
+            `&nodeId=${encodeURIComponent(nodeId)}`,
+        )
+            .then((res) => {
+                if (!res.ok) {
+                    throw new Error("Failed to load coupling metrics");
+                }
+                return res.json() as Promise<CouplingMetricsResponse>;
+            })
+            .then((data) => {
+                if (!cancelled) {
+                    setCoupling({nodeId, data});
+                }
+            })
+            .catch(() => {
+                // Keep inspector functional if coupling metrics fail
             });
 
         return () => {
@@ -569,6 +655,31 @@ export default function ArchitectureGraph({
                                 </div>
                             ) : (
                                 <p className="muted">No imports found.</p>
+                            )}
+
+                            {(selectedNode.data.kind === "PACKAGE"
+                                || selectedNode.data.kind === "TYPE") && (
+                                <div className="inspector-section">
+                                    <h4>Coupling &amp; Instability</h4>
+                                    {coupling?.nodeId === selectedNode.id ? (
+                                        <div className="package-metrics">
+                                            <div>
+                                                <strong>{coupling.data.afferentCoupling}</strong>
+                                                <span>Ca (In)</span>
+                                            </div>
+                                            <div>
+                                                <strong>{coupling.data.efferentCoupling}</strong>
+                                                <span>Ce (Out)</span>
+                                            </div>
+                                            <div>
+                                                <strong>{coupling.data.instability.toFixed(2)}</strong>
+                                                <span>Instability</span>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <p className="muted">Calculating metrics…</p>
+                                    )}
+                                </div>
                             )}
 
                             {selectedNode.data.kind === "PACKAGE" && (
