@@ -1,4 +1,4 @@
-# Build the React UI and Spring Boot API in the Maven reactor
+# Build the React UI and both Spring Boot applications in the Maven reactor
 FROM eclipse-temurin:25-jdk-alpine AS backend-build
 
 RUN apk add --no-cache nodejs npm
@@ -13,14 +13,18 @@ RUN npm ci
 
 WORKDIR /workspace/backend
 RUN chmod +x mvnw
-RUN ./mvnw -B -pl codearchify-api -am package -DskipTests
+RUN ./mvnw -B -pl codearchify-api,codearchify-worker -am package -DskipTests
 
 # Runtime
 FROM eclipse-temurin:25-jre-alpine
+RUN apk add --no-cache bash tini
 WORKDIR /app
 
-COPY --from=backend-build /workspace/backend/codearchify-api/target/codearchify-api-*.jar app.jar
+COPY --from=backend-build /workspace/backend/codearchify-api/target/codearchify-api-*.jar api.jar
+COPY --from=backend-build /workspace/backend/codearchify-worker/target/codearchify-worker-*.jar worker.jar
+COPY docker/start-all.sh /usr/local/bin/start-all.sh
+RUN chmod +x /usr/local/bin/start-all.sh
 
 EXPOSE 8080
 
-ENTRYPOINT ["sh", "-c", "exec java -XX:MaxRAMPercentage=75.0 -Dserver.port=${PORT:-8080} -jar app.jar"]
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/start-all.sh"]
