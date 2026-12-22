@@ -30,6 +30,21 @@ type Scan = {
 
 type Tab = "projects" | "scans" | "architecture" | "error-analysis" | "exports";
 
+const ACTIVE_TAB_KEY = "codearchify.activeTab";
+const VALID_TABS: readonly Tab[] = ["projects", "scans", "architecture", "error-analysis", "exports"];
+
+function loadInitialTab(): Tab {
+    try {
+        const saved = localStorage.getItem(ACTIVE_TAB_KEY);
+        if (saved && VALID_TABS.includes(saved as Tab)) {
+            return saved as Tab;
+        }
+    } catch {
+        // Ignore storage errors and fall back to default tab.
+    }
+    return "projects";
+}
+
 type CircularDependency = {
     packages: string[];
     hops: {from: string; to: string; importCount: number}[];
@@ -100,7 +115,15 @@ function App() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
-    const [activeTab, setActiveTab] = useState<Tab>("projects");
+    const [activeTab, setActiveTab] = useState<Tab>(loadInitialTab);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(ACTIVE_TAB_KEY, activeTab);
+        } catch {
+            // Ignore storage errors.
+        }
+    }, [activeTab]);
     const [circularDeps, setCircularDeps] = useState<{
         scanId: string;
         data: CircularDependencyResponse;
@@ -665,10 +688,10 @@ function App() {
 
                     <nav className="drawer-nav" aria-label="Main navigation">
                         {([
-                            ["projects", "Project"],
-                            ["scans", "Scan"],
-                            ["architecture", "Architecture"],
-                            ["error-analysis", "Error Analysis"],
+                            ["projects", "Projects"],
+                            ["scans", "Source Scans"],
+                            ["architecture", "Architecture Map"],
+                            ["error-analysis", "Code Health"],
                             ["exports", "Exports"],
                         ] as const).map(([tab, label]) => (
                             <button
@@ -694,9 +717,9 @@ function App() {
                             <p className="eyebrow">Code Architecture Intelligence</p>
                             <h1>
                                 {activeTab === "projects" && "Projects"}
-                                {activeTab === "scans" && "Source scans"}
-                                {activeTab === "architecture" && "Architecture"}
-                                {activeTab === "error-analysis" && "Error Analysis"}
+                                {activeTab === "scans" && "Source Scans"}
+                                {activeTab === "architecture" && "Architecture Map"}
+                                {activeTab === "error-analysis" && "Code Health"}
                                 {activeTab === "exports" && "Exports"}
                             </h1>
                             {!selectedProject && (
