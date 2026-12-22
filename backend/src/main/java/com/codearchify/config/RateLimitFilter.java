@@ -89,10 +89,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (retryAfterSeconds > 0) {
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            String detail = "Rate limit exceeded (" + rule.limit()
+                    + " requests per " + windowMinutes + " minutes). Please try again later.";
             response.getWriter().write(
-                    "{\"error\":\"Rate limit exceeded (" + rule.limit()
-                            + " requests per " + windowMinutes + " minutes). Please try again later.\"}"
+                    "{\"type\":\"about:blank\",\"title\":\"Too Many Requests\",\"status\":429,\"detail\":\""
+                            + detail + "\",\"retryAfterSeconds\":" + retryAfterSeconds + "}"
             );
             return;
         }

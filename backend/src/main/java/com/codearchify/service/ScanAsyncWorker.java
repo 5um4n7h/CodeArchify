@@ -1,5 +1,6 @@
 package com.codearchify.service;
 
+import com.codearchify.config.ScanProperties;
 import com.codearchify.dto.ParsedType;
 import com.codearchify.service.ScanProgressService.ScanProgressEvent;
 import com.github.javaparser.JavaParser;
@@ -9,8 +10,11 @@ import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -43,26 +47,27 @@ import java.util.zip.ZipInputStream;
  */
 @Service
 public class ScanAsyncWorker {
-    private static final int MAX_ENTRIES = 5_000;
-    private static final long MAX_TOTAL_BYTES = 50L * 1024 * 1024;
-    private static final long MAX_ENTRY_BYTES = 5L * 1024 * 1024;
-    private static final int MAX_PARSE_THREADS = 5;
-    private static final int MAX_SOURCE_ROOTS = 20;
     private static final Pattern PACKAGE_PATTERN = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
     private static final Logger log = LoggerFactory.getLogger(ScanAsyncWorker.class);
 
     private final JavaSourceExtractor sourceExtractor;
     private final ScanGraphWriter graphWriter;
     private final ScanProgressService progressService;
+    private final ScanProperties scanProperties;
+    private final MeterRegistry meterRegistry;
 
     public ScanAsyncWorker(
             JavaSourceExtractor sourceExtractor,
             ScanGraphWriter graphWriter,
-            ScanProgressService progressService
+            ScanProgressService progressService,
+            ScanProperties scanProperties,
+            MeterRegistry meterRegistry
     ) {
         this.sourceExtractor = sourceExtractor;
         this.graphWriter = graphWriter;
         this.progressService = progressService;
+        this.scanProperties = scanProperties;
+        this.meterRegistry = meterRegistry;
     }
 
     @Async
@@ -71,6 +76,8 @@ public class ScanAsyncWorker {
         int parsedJavaFiles = 0;
         Path tempSourceDir = null;
 
+        MDC.put("scanId", scanId);
+        MDC.put("projectId", projectId);
         try {
             tempSourceDir = Files.createTempDirectory("codearchify-scan-" + scanId);
             int entries = 0;
@@ -79,11 +86,12 @@ public class ScanAsyncWorker {
             List<JavaSourceEntry> javaSources = new ArrayList<>();
             Set<Path> sourceRoots = new LinkedHashSet<>();
 
+            Timer.Sample extractSample = Timer.start(meterRegistry);
             try (var zip = new ZipInputStream(Files.newInputStream(zipPath))) {
                 ZipEntry entry = zip.getNextEntry();
 
                 while (entry != null) {
-                    if (++entries > MAX_ENTRIES) {
+                    if (++entries > scanProperties.getMaxEntries()) {
                         throw new IllegalArgumentException("ZIP contains too many entries");
                     }
 
@@ -96,7 +104,7 @@ public class ScanAsyncWorker {
                         entryBytes += read;
                         totalBytes += read;
 
-                        if (entryBytes > MAX_ENTRY_BYTES || totalBytes > MAX_TOTAL_BYTES) {
+                        if (entryBytes > scanProperties.getMaxEntryBytes() || totalBytes > scanProperties.getMaxTotalBytes()) {
                             throw new IllegalArgumentException("ZIP expanded size exceeds the limit");
                         }
 
@@ -120,6 +128,8 @@ public class ScanAsyncWorker {
                     zip.closeEntry();
                     entry = zip.getNextEntry();
                 }
+            } finally {
+                extractSample.stop(meterRegistry.timer("scan.extract.duration"));
             }
 
             totalJavaFiles = javaSources.size();
@@ -133,31 +143,47 @@ public class ScanAsyncWorker {
 
             JavaSymbolSolver symbolSolver = buildSymbolSolver(tempSourceDir, sourceRoots);
             AtomicInteger skippedFiles = new AtomicInteger(0);
-            List<List<ParsedType>> parsedFiles = parseInParallel(javaSources, symbolSolver, skippedFiles);
+            Timer.Sample parseSample = Timer.start(meterRegistry);
+            List<List<ParsedType>> parsedFiles;
+            try {
+                parsedFiles = parseInParallel(javaSources, symbolSolver, skippedFiles);
+            } finally {
+                parseSample.stop(meterRegistry.timer("scan.parse.duration"));
+            }
             List<ParsedType> allTypes = parsedFiles.stream()
                     .flatMap(List::stream)
                     .toList();
+
+            if (skippedFiles.get() > 0) {
+                meterRegistry.counter("scan.files.skipped").increment(skippedFiles.get());
+            }
 
             parsedJavaFiles = totalJavaFiles - skippedFiles.get();
             if (parsedJavaFiles == 0) {
                 throw new IllegalArgumentException("Could not parse any Java files in the ZIP archive");
             }
             if (skippedFiles.get() > 0) {
-                log.warn("Scan {} completed parsing with {} skipped file(s) out of {}", scanId, skippedFiles.get(), totalJavaFiles);
+                log.warn("Scan completed parsing with {} skipped file(s) out of {}", skippedFiles.get(), totalJavaFiles);
             }
 
-            graphWriter.writeTypes(scanId, allTypes);
+            Timer.Sample writeSample = Timer.start(meterRegistry);
+            try {
+                graphWriter.writeTypes(scanId, allTypes);
+                progressService.sendProgress(new ScanProgressEvent(
+                        scanId, "RUNNING", parsedJavaFiles, totalJavaFiles, 100, null
+                ));
+                graphWriter.completeScan(scanId, parsedJavaFiles);
+            } finally {
+                writeSample.stop(meterRegistry.timer("scan.graph.write.duration"));
+            }
 
-            progressService.sendProgress(new ScanProgressEvent(
-                    scanId, "RUNNING", parsedJavaFiles, totalJavaFiles, 100, null
-            ));
-
-            graphWriter.completeScan(scanId, parsedJavaFiles);
+            meterRegistry.counter("scan.completed").increment();
             progressService.sendProgress(new ScanProgressEvent(
                     scanId, "COMPLETED", parsedJavaFiles, totalJavaFiles, 100, null
             ));
         } catch (Exception e) {
-            log.warn("Scan {} failed: {}", scanId, e.getMessage());
+            meterRegistry.counter("scan.failed").increment();
+            log.warn("Scan failed: {}", e.getMessage());
             String message = e.getMessage() != null ? e.getMessage() : "Scan failed";
             graphWriter.failScan(scanId, message);
             int percentage = totalJavaFiles > 0 ? (parsedJavaFiles * 100) / totalJavaFiles : 0;
@@ -167,6 +193,8 @@ public class ScanAsyncWorker {
         } finally {
             deleteQuietly(zipPath);
             deleteDirectoryQuietly(tempSourceDir);
+            MDC.remove("scanId");
+            MDC.remove("projectId");
         }
     }
 
@@ -180,7 +208,7 @@ public class ScanAsyncWorker {
     }
 
     private void detectSourceRoot(Path tempSourceDir, Path extractedFile, String sourceCode, Set<Path> sourceRoots) {
-        if (sourceRoots.size() >= MAX_SOURCE_ROOTS) {
+        if (sourceRoots.size() >= scanProperties.getMaxSourceRoots()) {
             return;
         }
         Matcher matcher = PACKAGE_PATTERN.matcher(sourceCode);
@@ -298,7 +326,7 @@ public class ScanAsyncWorker {
             return 1;
         }
         int cores = rt.availableProcessors();
-        return Math.max(2, Math.min(cores, MAX_PARSE_THREADS));
+        return Math.max(2, Math.min(cores, scanProperties.getMaxParseThreads()));
     }
 
     private void deleteQuietly(Path path) {

@@ -37,3 +37,12 @@ app:
     project-create-limit: ${RATE_LIMIT_PROJECT_CREATE:5}
     scan-upload-limit: ${RATE_LIMIT_SCAN_UPLOAD:5}
     general-api-limit: ${RATE_LIMIT_GENERAL_API:100}
+  scan:
+    max-entries: ${SCAN_MAX_ENTRIES:5000}
+    max-total-bytes: ${SCAN_MAX_TOTAL_BYTES:52428800}
+    max-entry-bytes: ${SCAN_MAX_ENTRY_BYTES:5242880}
+    max-parse-threads: ${SCAN_MAX_PARSE_THREADS:5}
+    max-source-roots: ${SCAN_MAX_SOURCE_ROOTS:20}
+    emitter-timeout-ms: ${SCAN_EMITTER_TIMEOUT_MS:300000}
+    progress-retention-ms: ${SCAN_PROGRESS_RETENTION_MS:600000}
+    max-latest-events: ${SCAN_MAX_LATEST_EVENTS:1000}

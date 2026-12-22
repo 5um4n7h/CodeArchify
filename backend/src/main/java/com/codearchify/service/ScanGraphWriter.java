@@ -260,6 +260,7 @@ public class ScanGraphWriter {
 
         createPackageDependencyEdges(scanId);
         createMethodCallEdges(scanId);
+        clearRawCalls(scanId);
         neo4jClient.query("""
                         MATCH (s:Scan {scanId: $scanId})
                         SET s.status = 'COMPLETED',
@@ -268,6 +269,17 @@ public class ScanGraphWriter {
                         """)
                 .bind(scanId).to("scanId")
                 .bind(parsedFileCount).to("parsedFileCount")
+                .run();
+    }
+
+    private void clearRawCalls(String scanId) {
+        neo4jClient.query("""
+                        MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(:Package)
+                              -[:CONTAINS]->(:Type)-[:DECLARES]->(m:Method)
+                        WHERE m.rawCalls IS NOT NULL
+                        REMOVE m.rawCalls
+                        """)
+                .bind(scanId).to("scanId")
                 .run();
     }
 
