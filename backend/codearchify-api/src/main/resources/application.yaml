@@ -1,0 +1,23 @@
+spring:
+  config:
+    import: optional:file:.env[.properties],optional:file:../.env[.properties],optional:file:backend/.env[.properties],optional:classpath:application-common.yaml
+  application:
+    name: CodeArchify
+  main:
+    lazy-initialization: true
+
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 25MB
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    window-minutes: ${RATE_LIMIT_WINDOW_MINUTES:10}
+    auth-limit: ${RATE_LIMIT_AUTH:10}
+    project-create-limit: ${RATE_LIMIT_PROJECT_CREATE:5}
+    scan-upload-limit: ${RATE_LIMIT_SCAN_UPLOAD:5}
+    general-api-limit: ${RATE_LIMIT_GENERAL_API:100}

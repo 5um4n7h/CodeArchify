@@ -4,7 +4,11 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -14,20 +18,38 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Per-IP fixed-window / token-bucket rate limiter for /api/** endpoints.
- * Bounds memory with an LRU map capped at MAX_BUCKETS entries.
+ * Distributed per-IP rate limiter for /api/** endpoints backed by Redis (atomic Lua script),
+ * with fail-open fallback to a bounded local LRU token bucket if Redis is unreachable.
  */
 @Component
 public class RateLimitFilter extends OncePerRequestFilter {
+    private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
     private static final int MAX_BUCKETS = 10_000;
+
+    private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT = new DefaultRedisScript<>("""
+            local current = redis.call('INCR', KEYS[1])
+            if current == 1 then
+                redis.call('PEXPIRE', KEYS[1], ARGV[2])
+            end
+            if current > tonumber(ARGV[1]) then
+                local ttl = redis.call('PTTL', KEYS[1])
+                if ttl < 0 then
+                    return 1000
+                end
+                return ttl
+            end
+            return 0
+            """, Long.class);
 
     private static final Pattern SCAN_UPLOAD_PATH =
             Pattern.compile("^/api/projects/[^/]+/scans$");
 
+    private final StringRedisTemplate redisTemplate;
     private final boolean enabled;
     private final long windowMillis;
     private final int windowMinutes;
@@ -37,6 +59,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final int generalApiLimit;
 
     public RateLimitFilter(
+            StringRedisTemplate redisTemplate,
             @Value("${app.rate-limit.enabled:true}") boolean enabled,
             @Value("${app.rate-limit.window-minutes:10}") int windowMinutes,
             @Value("${app.rate-limit.project-create-limit:5}") int projectCreateLimit,
@@ -44,6 +67,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             @Value("${app.rate-limit.auth-limit:10}") int authLimit,
             @Value("${app.rate-limit.general-api-limit:100}") int generalApiLimit
     ) {
+        this.redisTemplate = redisTemplate;
         this.enabled = enabled;
         this.windowMinutes = Math.max(1, windowMinutes);
         this.windowMillis = Duration.ofMinutes(this.windowMinutes).toMillis();
@@ -81,11 +105,13 @@ public class RateLimitFilter extends OncePerRequestFilter {
         BucketRule rule = resolveRule(request.getMethod(), request.getRequestURI());
         String key = rule.name() + ":" + clientIp;
 
-        TokenBucket bucket = buckets.computeIfAbsent(
-                key, ignored -> new TokenBucket(rule.limit(), windowMillis)
-        );
-
-        long retryAfterSeconds = bucket.tryConsume();
+        long retryAfterSeconds = tryConsumeRedis(key, rule.limit());
+        if (retryAfterSeconds < 0) {
+            TokenBucket bucket = buckets.computeIfAbsent(
+                    key, ignored -> new TokenBucket(rule.limit(), windowMillis)
+            );
+            retryAfterSeconds = bucket.tryConsume();
+        }
         if (retryAfterSeconds > 0) {
             response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
@@ -115,6 +141,25 @@ public class RateLimitFilter extends OncePerRequestFilter {
             }
         }
         return new BucketRule("GENERAL_API", generalApiLimit);
+    }
+
+    private long tryConsumeRedis(String key, int limit) {
+        try {
+            String redisKey = RedisConstants.RATE_LIMIT_KEY_PREFIX + key;
+            Long remainingTtlMs = redisTemplate.execute(
+                    RATE_LIMIT_SCRIPT,
+                    List.of(redisKey),
+                    String.valueOf(limit),
+                    String.valueOf(windowMillis)
+            );
+            if (remainingTtlMs == null || remainingTtlMs <= 0L) {
+                return 0L;
+            }
+            return Math.max(1L, (remainingTtlMs + 999L) / 1000L);
+        } catch (Exception e) {
+            log.warn("Redis rate limiter unavailable, falling back to local bucket: {}", e.getMessage());
+            return -1L;
+        }
     }
 
     private String resolveClientIp(HttpServletRequest request) {

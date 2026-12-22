@@ -1,30 +1,25 @@
-# Stage 1: Build React/Vite frontend
-FROM node:22-alpine AS frontend-build
-WORKDIR /frontend
+# Build the React UI and Spring Boot API in the Maven reactor
+FROM eclipse-temurin:25-jdk-alpine AS backend-build
 
-COPY frontend/package*.json ./
+RUN apk add --no-cache nodejs npm
+
+WORKDIR /workspace
+
+COPY frontend/ /workspace/frontend/
+COPY backend/ /workspace/backend/
+
+WORKDIR /workspace/frontend
 RUN npm ci
 
-COPY frontend/ ./
-RUN npm run build
+WORKDIR /workspace/backend
+RUN chmod +x mvnw
+RUN ./mvnw -B -pl codearchify-api -am package -DskipTests
 
-# Stage 2: Build Spring Boot backend with embedded UI
-FROM eclipse-temurin:25-jdk-alpine AS backend-build
-WORKDIR /backend
-
-COPY backend/mvnw backend/pom.xml ./
-COPY backend/.mvn .mvn
-RUN chmod +x mvnw && ./mvnw -B dependency:go-offline
-
-COPY backend/src src
-COPY --from=frontend-build /frontend/dist src/main/resources/static
-RUN ./mvnw -B package -DskipTests
-
-# Stage 3: Runtime
+# Runtime
 FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 
-COPY --from=backend-build /backend/target/*.jar app.jar
+COPY --from=backend-build /workspace/backend/codearchify-api/target/codearchify-api-*.jar app.jar
 
 EXPOSE 8080
 

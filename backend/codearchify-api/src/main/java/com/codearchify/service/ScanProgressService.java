@@ -1,6 +1,7 @@
 package com.codearchify.service;
 
 import com.codearchify.config.ScanProperties;
+import com.codearchify.dto.ScanProgressEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -120,15 +121,5 @@ public class ScanProgressService {
     }
 
     private record CachedProgressEvent(ScanProgressEvent event, long updatedAtMillis) {
-    }
-
-    public record ScanProgressEvent(
-            String scanId,
-            String status,
-            int parsedFiles,
-            int totalFiles,
-            int percentage,
-            String errorMessage
-    ) {
     }
 }

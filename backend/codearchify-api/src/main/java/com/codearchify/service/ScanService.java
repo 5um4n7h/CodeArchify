@@ -1,6 +1,7 @@
 package com.codearchify.service;
 
 import com.codearchify.config.Neo4jReadRetry;
+import com.codearchify.dto.ScanJobMessage;
 import com.codearchify.repository.ProjectRepository;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
@@ -20,21 +21,18 @@ public class ScanService {
     private final ProjectRepository projectRepository;
     private final Neo4jClient neo4jClient;
     private final Neo4jReadRetry neo4jReadRetry;
-    private final ScanGraphWriter graphWriter;
-    private final ScanAsyncWorker scanAsyncWorker;
+    private final ScanJobPublisher scanJobPublisher;
 
     public ScanService(
             ProjectRepository projectRepository,
             Neo4jClient neo4jClient,
             Neo4jReadRetry neo4jReadRetry,
-            ScanGraphWriter graphWriter,
-            ScanAsyncWorker scanAsyncWorker
+            ScanJobPublisher scanJobPublisher
     ) {
         this.projectRepository = projectRepository;
         this.neo4jClient = neo4jClient;
         this.neo4jReadRetry = neo4jReadRetry;
-        this.graphWriter = graphWriter;
-        this.scanAsyncWorker = scanAsyncWorker;
+        this.scanJobPublisher = scanJobPublisher;
     }
 
     public ScanSubmission submit(String projectId, MultipartFile archive) {
@@ -55,10 +53,24 @@ public class ScanService {
             throw new IllegalArgumentException("Could not store uploaded ZIP", e);
         }
 
-        graphWriter.createScan(projectId, scanId, scanName);
-        scanAsyncWorker.processScan(projectId, scanId, tempZipPath);
+        neo4jClient.query("""
+                            MATCH (p:Project {projectId: $projectId})
+                            CREATE (p)-[:HAS_SCAN]->(s:Scan {
+                            scanId: $scanId,
+                            name: $name,
+                            status: 'PENDING',
+                            startedAt: datetime(),
+                            analysisVersion: 'mvp-1'
+                        })
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(scanName).to("name")
+                .run();
 
-        return new ScanSubmission(scanId, "RUNNING", 0);
+        scanJobPublisher.publish(new ScanJobMessage(projectId, scanId, tempZipPath.toString()));
+
+        return new ScanSubmission(scanId, "PENDING", 0);
     }
 
     public record ScanSubmission(

@@ -1,4 +1,5 @@
 HELP.md
+backend/.env
 target/
 backend/.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/

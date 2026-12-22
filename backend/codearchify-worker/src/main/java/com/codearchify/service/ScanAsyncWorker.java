@@ -2,7 +2,7 @@ package com.codearchify.service;
 
 import com.codearchify.config.ScanProperties;
 import com.codearchify.dto.ParsedType;
-import com.codearchify.service.ScanProgressService.ScanProgressEvent;
+import com.codearchify.dto.ScanProgressEvent;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Problem;
@@ -52,14 +52,14 @@ public class ScanAsyncWorker {
 
     private final JavaSourceExtractor sourceExtractor;
     private final ScanGraphWriter graphWriter;
-    private final ScanProgressService progressService;
+    private final ScanProgressPublisher progressService;
     private final ScanProperties scanProperties;
     private final MeterRegistry meterRegistry;
 
     public ScanAsyncWorker(
             JavaSourceExtractor sourceExtractor,
             ScanGraphWriter graphWriter,
-            ScanProgressService progressService,
+            ScanProgressPublisher progressService,
             ScanProperties scanProperties,
             MeterRegistry meterRegistry
     ) {

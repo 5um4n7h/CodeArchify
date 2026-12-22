@@ -1,0 +1,9 @@
+spring:
+  config:
+    import: optional:file:.env[.properties],optional:file:../.env[.properties],optional:file:backend/.env[.properties],optional:classpath:application-common.yaml
+  application:
+    name: CodeArchify-Worker
+
+server:
+  port: ${WORKER_PORT:8081}
+
