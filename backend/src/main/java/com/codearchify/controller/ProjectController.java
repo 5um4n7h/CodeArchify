@@ -1,5 +1,6 @@
 package com.codearchify.controller;
 
+import com.codearchify.config.UserIdentityFilter;
 import com.codearchify.entity.Project;
 import com.codearchify.service.ProjectService;
 import org.springframework.http.HttpStatus;
@@ -22,6 +23,7 @@ public class ProjectController {
 
     @PostMapping
     public ResponseEntity<ProjectResponse> createProject(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @RequestBody CreateProjectRequest request
     ) {
         if (request.name() == null || request.name().isBlank()) {
@@ -30,7 +32,7 @@ public class ProjectController {
             );
         }
 
-        Project project = projectService.create(request.name(), request.description());
+        Project project = projectService.create(userId, request.name(), request.description());
 
         return ResponseEntity
                 .created(URI.create("/api/projects/" + project.getProjectId()))
@@ -38,16 +40,21 @@ public class ProjectController {
     }
 
     @GetMapping
-    public List<ProjectResponse> getProjects() {
-        return projectService.findAll()
+    public List<ProjectResponse> getProjects(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId
+    ) {
+        return projectService.findAllByUserId(userId)
                 .stream()
                 .map(this::toResponse)
                 .toList();
     }
 
     @GetMapping("/{projectId}")
-    public ProjectResponse getProject(@PathVariable String projectId) {
-        Project project = projectService.findById(projectId)
+    public ProjectResponse getProject(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @PathVariable String projectId
+    ) {
+        Project project = projectService.findByIdAndUserId(projectId, userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Project not found"
                 ));
@@ -57,10 +64,11 @@ public class ProjectController {
 
     @PatchMapping("/{projectId}")
     public ResponseEntity<ProjectResponse> renameProject(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId,
             @RequestBody RenameProjectRequest request
     ) {
-        Project project = projectService.renameProject(projectId, request.name());
+        Project project = projectService.renameProject(projectId, userId, request.name());
 
         return ResponseEntity.ok(
                 new ProjectResponse(
@@ -74,9 +82,10 @@ public class ProjectController {
 
     @DeleteMapping("/{projectId}")
     public ResponseEntity<Void> deleteProject(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId
     ) {
-        projectService.deleteProject(projectId);
+        projectService.deleteProject(projectId, userId);
         return ResponseEntity.noContent().build();
     }
 

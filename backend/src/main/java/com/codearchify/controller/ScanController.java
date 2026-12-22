@@ -1,6 +1,8 @@
 package com.codearchify.controller;
 
 
+import com.codearchify.config.UserIdentityFilter;
+import com.codearchify.service.ProjectService;
 import com.codearchify.service.ScanProgressService;
 import com.codearchify.service.ScanQueryService;
 import com.codearchify.service.ScanService;
@@ -16,15 +18,18 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/projects/{projectId}/scans")
 public class ScanController {
+    private final ProjectService projectService;
     private final ScanService scanService;
     private final ScanQueryService scanQueryService;
     private final ScanProgressService scanProgressService;
 
     public ScanController(
+            ProjectService projectService,
             ScanService scanService,
             ScanQueryService scanQueryService,
             ScanProgressService scanProgressService
     ) {
+        this.projectService = projectService;
         this.scanService = scanService;
         this.scanQueryService = scanQueryService;
         this.scanProgressService = scanProgressService;
@@ -32,9 +37,11 @@ public class ScanController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ScanAcceptedResponse> upload(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId,
             @RequestPart("file") MultipartFile file
     ) {
+        projectService.requireOwnedProject(projectId, userId);
         if (file.isEmpty()) {
             throw new IllegalArgumentException("ZIP file is required");
         }
@@ -51,24 +58,30 @@ public class ScanController {
 
     @GetMapping
     public List<ScanQueryService.ScanResponse> getScans(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId
     ) {
+        projectService.requireOwnedProject(projectId, userId);
         return scanQueryService.getScans(projectId);
     }
 
     @GetMapping("/{scanId}")
     public ScanQueryService.ScanResponse getScan(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
+        projectService.requireOwnedProject(projectId, userId);
         return scanQueryService.getScan(projectId, scanId);
     }
 
     @GetMapping(path = "/{scanId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamScanProgress(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
+        projectService.requireOwnedProject(projectId, userId);
         scanQueryService.getScan(projectId, scanId);
         return scanProgressService.subscribe(scanId);
     }
@@ -76,10 +89,12 @@ public class ScanController {
 
     @PatchMapping("/{scanId}")
     public ResponseEntity<ScanQueryService.ScanResponse> renameScan(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId,
             @PathVariable String scanId,
             @RequestBody RenameScanRequest request
     ) {
+        projectService.requireOwnedProject(projectId, userId);
         return ResponseEntity.ok(
                 scanService.renameScan(
                         projectId,
@@ -91,9 +106,11 @@ public class ScanController {
 
     @DeleteMapping("/{scanId}")
     public ResponseEntity<Void> deleteScan(
+            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
+        projectService.requireOwnedProject(projectId, userId);
         scanService.deleteScan(projectId, scanId);
         return ResponseEntity.noContent().build();
     }

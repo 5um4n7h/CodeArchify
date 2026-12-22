@@ -26,9 +26,10 @@ public class ProjectService {
         this.neo4jClient = neo4jClient;
     }
 
-    public Project create(String name, String description) {
+    public Project create(String userId, String name, String description) {
         var project = new Project(
                 UUID.randomUUID().toString(),
+                userId,
                 name.trim(),
                 description,
                 Instant.now()
@@ -37,20 +38,29 @@ public class ProjectService {
         return repository.save(project);
     }
 
-    public List<Project> findAll() {
-        return repository.findAll();
+    public List<Project> findAllByUserId(String userId) {
+        return repository.findAllByUserId(userId);
     }
 
-    public Optional<Project> findById(String projectId) {
-        return repository.findById(projectId);
+    public Optional<Project> findByIdAndUserId(String projectId, String userId) {
+        return repository.findByProjectIdAndUserId(projectId, userId);
+    }
+
+    public void requireOwnedProject(String projectId, String userId) {
+        if (!repository.existsByProjectIdAndUserId(projectId, userId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Project not found"
+            );
+        }
     }
 
     @Transactional
-    public Project renameProject(String projectId, String name) {
+    public Project renameProject(String projectId, String userId, String name) {
         String normalizedName = normalizeName(name);
 
         Project project = repository
-                .findById(projectId)
+                .findByProjectIdAndUserId(projectId, userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Project not found"
@@ -61,8 +71,8 @@ public class ProjectService {
     }
 
     @Transactional
-    public void deleteProject(String projectId) {
-        if (!repository.existsById(projectId)) {
+    public void deleteProject(String projectId, String userId) {
+        if (!repository.existsByProjectIdAndUserId(projectId, userId)) {
             throw new ResponseStatusException(
                     HttpStatus.NOT_FOUND,
                     "Project not found"
@@ -70,7 +80,7 @@ public class ProjectService {
         }
 
         neo4jClient.query("""
-                        MATCH (project:Project {projectId: $projectId})
+                        MATCH (project:Project {projectId: $projectId, userId: $userId})
                         OPTIONAL MATCH (project)-[:HAS_SCAN]->(scan:Scan)
                         OPTIONAL MATCH (scan)-[:HAS_PACKAGE]->(pkg:Package)
                         OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
@@ -88,6 +98,7 @@ public class ProjectService {
                         DETACH DELETE node
                         """)
                 .bind(projectId).to("projectId")
+                .bind(userId).to("userId")
                 .run();
     }
 
