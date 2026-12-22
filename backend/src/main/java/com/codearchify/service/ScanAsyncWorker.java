@@ -5,6 +5,10 @@ import com.codearchify.service.ScanProgressService.ScanProgressEvent;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Problem;
+import com.github.javaparser.symbolsolver.JavaSymbolSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
@@ -16,16 +20,22 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 /**
@@ -37,6 +47,8 @@ public class ScanAsyncWorker {
     private static final long MAX_TOTAL_BYTES = 50L * 1024 * 1024;
     private static final long MAX_ENTRY_BYTES = 5L * 1024 * 1024;
     private static final int MAX_PARSE_THREADS = 5;
+    private static final int MAX_SOURCE_ROOTS = 20;
+    private static final Pattern PACKAGE_PATTERN = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
     private static final Logger log = LoggerFactory.getLogger(ScanAsyncWorker.class);
 
     private final JavaSourceExtractor sourceExtractor;
@@ -57,12 +69,15 @@ public class ScanAsyncWorker {
     public void processScan(String projectId, String scanId, Path zipPath) {
         int totalJavaFiles = 0;
         int parsedJavaFiles = 0;
+        Path tempSourceDir = null;
 
         try {
+            tempSourceDir = Files.createTempDirectory("codearchify-scan-" + scanId);
             int entries = 0;
             long totalBytes = 0;
             byte[] buffer = new byte[8192];
             List<JavaSourceEntry> javaSources = new ArrayList<>();
+            Set<Path> sourceRoots = new LinkedHashSet<>();
 
             try (var zip = new ZipInputStream(Files.newInputStream(zipPath))) {
                 ZipEntry entry = zip.getNextEntry();
@@ -91,10 +106,15 @@ public class ScanAsyncWorker {
                     }
 
                     if (source != null) {
-                        javaSources.add(new JavaSourceEntry(
-                                entry.getName(),
-                                source.toString(StandardCharsets.UTF_8)
-                        ));
+                        String normalizedEntryName = entry.getName().replace('\\', '/');
+                        String sourceCode = source.toString(StandardCharsets.UTF_8);
+                        Path extractedFile = resolveSafePath(tempSourceDir, normalizedEntryName);
+                        if (extractedFile != null) {
+                            Files.createDirectories(extractedFile.getParent());
+                            Files.writeString(extractedFile, sourceCode, StandardCharsets.UTF_8);
+                            detectSourceRoot(tempSourceDir, extractedFile, sourceCode, sourceRoots);
+                        }
+                        javaSources.add(new JavaSourceEntry(normalizedEntryName, sourceCode));
                     }
 
                     zip.closeEntry();
@@ -111,12 +131,21 @@ public class ScanAsyncWorker {
                     scanId, "RUNNING", 0, totalJavaFiles, 0, null
             ));
 
-            List<List<ParsedType>> parsedFiles = parseInParallel(javaSources);
+            JavaSymbolSolver symbolSolver = buildSymbolSolver(tempSourceDir, sourceRoots);
+            AtomicInteger skippedFiles = new AtomicInteger(0);
+            List<List<ParsedType>> parsedFiles = parseInParallel(javaSources, symbolSolver, skippedFiles);
             List<ParsedType> allTypes = parsedFiles.stream()
                     .flatMap(List::stream)
                     .toList();
 
-            parsedJavaFiles = parsedFiles.size();
+            parsedJavaFiles = totalJavaFiles - skippedFiles.get();
+            if (parsedJavaFiles == 0) {
+                throw new IllegalArgumentException("Could not parse any Java files in the ZIP archive");
+            }
+            if (skippedFiles.get() > 0) {
+                log.warn("Scan {} completed parsing with {} skipped file(s) out of {}", scanId, skippedFiles.get(), totalJavaFiles);
+            }
+
             graphWriter.writeTypes(scanId, allTypes);
 
             progressService.sendProgress(new ScanProgressEvent(
@@ -136,35 +165,80 @@ public class ScanAsyncWorker {
                     scanId, "FAILED", parsedJavaFiles, totalJavaFiles, percentage, message
             ));
         } finally {
-            try {
-                Files.deleteIfExists(zipPath);
-            } catch (IOException e) {
-                log.warn("Could not delete temp scan file {}: {}", zipPath, e.getMessage());
-            }
+            deleteQuietly(zipPath);
+            deleteDirectoryQuietly(tempSourceDir);
         }
     }
 
-    private int countJavaEntries(Path zipPath) throws IOException {
-        try (var zipFile = new ZipFile(zipPath.toFile())) {
-            int count = 0;
-            var entries = zipFile.entries();
-            while (entries.hasMoreElements()) {
-                if (isJavaEntry(entries.nextElement())) {
-                    count++;
+    private Path resolveSafePath(Path baseDir, String entryName) {
+        Path normalizedBase = baseDir.toAbsolutePath().normalize();
+        Path resolved = normalizedBase.resolve(entryName).normalize();
+        if (!resolved.startsWith(normalizedBase) || resolved.equals(normalizedBase)) {
+            return null;
+        }
+        return resolved;
+    }
+
+    private void detectSourceRoot(Path tempSourceDir, Path extractedFile, String sourceCode, Set<Path> sourceRoots) {
+        if (sourceRoots.size() >= MAX_SOURCE_ROOTS) {
+            return;
+        }
+        Matcher matcher = PACKAGE_PATTERN.matcher(sourceCode);
+        Path dir = extractedFile.getParent();
+        if (dir == null) {
+            return;
+        }
+        if (matcher.find()) {
+            String[] pkgParts = matcher.group(1).split("\\.");
+            Path candidate = dir;
+            boolean matched = true;
+            for (int i = pkgParts.length - 1; i >= 0; i--) {
+                Path fileName = candidate.getFileName();
+                if (fileName == null || !fileName.toString().equals(pkgParts[i])) {
+                    matched = false;
+                    break;
+                }
+                candidate = candidate.getParent();
+                if (candidate == null) {
+                    matched = false;
+                    break;
                 }
             }
-            return count;
+            if (matched && candidate.startsWith(tempSourceDir)) {
+                sourceRoots.add(candidate);
+            }
         }
     }
 
-    private List<List<ParsedType>> parseInParallel(List<JavaSourceEntry> javaSources) {
+    private JavaSymbolSolver buildSymbolSolver(Path tempSourceDir, Set<Path> sourceRoots) {
+        CombinedTypeSolver combinedTypeSolver = new CombinedTypeSolver();
+        combinedTypeSolver.add(new ReflectionTypeSolver(false));
+        if (sourceRoots.isEmpty()) {
+            combinedTypeSolver.add(new JavaParserTypeSolver(tempSourceDir));
+        } else {
+            for (Path root : sourceRoots) {
+                if (Files.isDirectory(root)) {
+                    combinedTypeSolver.add(new JavaParserTypeSolver(root));
+                }
+            }
+        }
+        log.info("Configured JavaSymbolSolver with {} source root(s)", sourceRoots.isEmpty() ? 1 : sourceRoots.size());
+        return new JavaSymbolSolver(combinedTypeSolver);
+    }
+
+    private List<List<ParsedType>> parseInParallel(
+            List<JavaSourceEntry> javaSources,
+            JavaSymbolSolver symbolSolver,
+            AtomicInteger skippedFiles
+    ) {
         int concurrency = resolveParseConcurrency();
         BlockingQueue<JavaParser> parserPool = new ArrayBlockingQueue<>(concurrency);
         for (int i = 0; i < concurrency; i++) {
             parserPool.add(new JavaParser(
                     new ParserConfiguration()
-                            .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+                            .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE)
                             .setAttributeComments(false)
+                            .setSymbolResolver(symbolSolver)
             ));
         }
         log.info("Parsing {} Java files with concurrency={}", javaSources.size(), concurrency);
@@ -175,7 +249,7 @@ public class ScanAsyncWorker {
                         JavaParser parser = null;
                         try {
                             parser = parserPool.take();
-                            return parseSingleFile(parser, entry);
+                            return parseSingleFile(parser, entry, skippedFiles);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                             throw new IllegalStateException("Interrupted while parsing " + entry.entryName(), e);
@@ -193,20 +267,25 @@ public class ScanAsyncWorker {
         }
     }
 
-    private List<ParsedType> parseSingleFile(JavaParser parser, JavaSourceEntry entry) {
-        var result = parser.parse(entry.sourceCode());
-        if (!result.isSuccessful()) {
-            String details = result.getProblems().stream()
-                    .map(Problem::getVerboseMessage)
-                    .collect(Collectors.joining(System.lineSeparator()));
-            throw new IllegalArgumentException(
-                    "Could not parse Java file " + entry.entryName() + ":" +
-                            System.lineSeparator() + details
-            );
-        }
+    private List<ParsedType> parseSingleFile(JavaParser parser, JavaSourceEntry entry, AtomicInteger skippedFiles) {
+        try {
+            var result = parser.parse(entry.sourceCode());
+            if (!result.isSuccessful() || result.getResult().isEmpty()) {
+                String details = result.getProblems().stream()
+                        .map(Problem::getVerboseMessage)
+                        .collect(Collectors.joining("; "));
+                log.warn("Skipping unparseable Java file {}: {}", entry.entryName(), details);
+                skippedFiles.incrementAndGet();
+                return List.of();
+            }
 
-        var compilationUnit = result.getResult().orElseThrow();
-        return sourceExtractor.extract(compilationUnit, entry.entryName());
+            var compilationUnit = result.getResult().get();
+            return sourceExtractor.extract(compilationUnit, entry.entryName());
+        } catch (Exception e) {
+            log.warn("Skipping Java file {} due to parse/extract error: {}", entry.entryName(), e.getMessage());
+            skippedFiles.incrementAndGet();
+            return List.of();
+        }
     }
 
     private int resolveParseConcurrency() {
@@ -220,6 +299,28 @@ public class ScanAsyncWorker {
         }
         int cores = rt.availableProcessors();
         return Math.max(2, Math.min(cores, MAX_PARSE_THREADS));
+    }
+
+    private void deleteQuietly(Path path) {
+        if (path == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException e) {
+            log.warn("Could not delete temp scan file {}: {}", path, e.getMessage());
+        }
+    }
+
+    private void deleteDirectoryQuietly(Path directory) {
+        if (directory == null || !Files.exists(directory)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(directory)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(this::deleteQuietly);
+        } catch (IOException e) {
+            log.warn("Could not clean up temp source dir {}: {}", directory, e.getMessage());
+        }
     }
 
     private record JavaSourceEntry(String entryName, String sourceCode) {

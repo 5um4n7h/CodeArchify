@@ -385,22 +385,188 @@ public class ScanGraphWriter {
                 .run();
     }
 
+    private record MethodInfo(String methodId, List<String> erasedSimpleParamTypes, boolean varArgs) {
+    }
+
     private void createMethodCallEdges(String scanId) {
-        neo4jClient.query("""
+        Collection<Map<String, Object>> methodRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(:Package)
-                              -[:CONTAINS]->(:Type)-[:DECLARES]->(caller:Method)
-                        UNWIND coalesce(caller.rawCalls, []) AS rawCall
-                        WITH caller,
-                             split(rawCall, '#')[0] AS targetTypeQname,
-                             split(rawCall, '#')[1] AS targetMethodName
-                        MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(:Package)
-                              -[:CONTAINS]->(targetType:Type {qualifiedName: targetTypeQname})
-                              -[:DECLARES]->(callee:Method {name: targetMethodName})
-                        WHERE caller.methodId <> callee.methodId
-                        MERGE (caller)-[:CALLS]->(callee)
+                              -[:CONTAINS]->(t:Type)-[:DECLARES]->(m:Method)
+                        RETURN m.methodId AS methodId,
+                               t.qualifiedName AS typeQualifiedName,
+                               m.name AS methodName,
+                               coalesce(m.parameterTypes, []) AS parameterTypes,
+                               coalesce(m.signature, '') AS signature,
+                               coalesce(m.rawCalls, []) AS rawCalls
                         """)
                 .bind(scanId).to("scanId")
-                .run();
+                .fetch()
+                .all());
+
+        if (methodRows.isEmpty()) {
+            return;
+        }
+
+        Map<String, List<MethodInfo>> methodsByTypeAndName = new HashMap<>();
+        for (Map<String, Object> row : methodRows) {
+            String methodId = String.valueOf(row.get("methodId"));
+            String typeQname = String.valueOf(row.get("typeQualifiedName"));
+            String methodName = String.valueOf(row.get("methodName"));
+            String signature = String.valueOf(row.get("signature"));
+
+            List<String> paramTypes = new ArrayList<>();
+            Object paramTypesValue = row.get("parameterTypes");
+            if (paramTypesValue instanceof Collection<?> col) {
+                for (Object item : col) {
+                    paramTypes.add(erasedSimpleParamType(item == null ? "" : item.toString()));
+                }
+            }
+            boolean isVarArgs = signature.contains("...");
+            String key = typeQname + "#" + methodName;
+            methodsByTypeAndName.computeIfAbsent(key, ignored -> new ArrayList<>())
+                    .add(new MethodInfo(methodId, paramTypes, isVarArgs));
+        }
+
+        Set<String> edgeKeys = new LinkedHashSet<>();
+        List<Map<String, Object>> edges = new ArrayList<>();
+
+        for (Map<String, Object> row : methodRows) {
+            Object rawCallsValue = row.get("rawCalls");
+            if (!(rawCallsValue instanceof Collection<?> rawCalls) || rawCalls.isEmpty()) {
+                continue;
+            }
+            String callerId = String.valueOf(row.get("methodId"));
+
+            for (Object rawCallObj : rawCalls) {
+                if (rawCallObj == null) {
+                    continue;
+                }
+                String rawCall = rawCallObj.toString();
+                String[] parts = rawCall.split("#", -1);
+                if (parts.length < 2) {
+                    continue;
+                }
+
+                String key = parts[0] + "#" + parts[1];
+                List<MethodInfo> candidates = methodsByTypeAndName.get(key);
+                if (candidates == null || candidates.isEmpty()) {
+                    continue;
+                }
+
+                Integer arity = null;
+                if (parts.length >= 3 && !parts[2].isBlank()) {
+                    try {
+                        arity = Integer.parseInt(parts[2]);
+                    } catch (NumberFormatException ignored) {
+                        arity = null;
+                    }
+                }
+
+                List<String> targetParams = null;
+                if (parts.length >= 4) {
+                    if (parts[3].isBlank()) {
+                        targetParams = List.of();
+                    } else {
+                        targetParams = Arrays.stream(parts[3].split(",", -1))
+                                .map(this::erasedSimpleParamType)
+                                .toList();
+                    }
+                }
+
+                List<MethodInfo> matched = matchOverloads(candidates, arity, targetParams);
+                for (MethodInfo callee : matched) {
+                    if (callerId.equals(callee.methodId())) {
+                        continue;
+                    }
+                    String edgeKey = callerId + "\u0000" + callee.methodId();
+                    if (edgeKeys.add(edgeKey)) {
+                        edges.add(Map.of("callerId", callerId, "calleeId", callee.methodId()));
+                    }
+                }
+            }
+        }
+
+        if (edges.isEmpty()) {
+            return;
+        }
+
+        for (List<Map<String, Object>> batch : partition(edges, BATCH_SIZE)) {
+            neo4jClient.query("""
+                            UNWIND $edges AS edge
+                            MATCH (caller:Method {methodId: edge.callerId})
+                            MATCH (callee:Method {methodId: edge.calleeId})
+                            MERGE (caller)-[:CALLS]->(callee)
+                            """)
+                    .bind(batch).to("edges")
+                    .run();
+        }
+    }
+
+    private List<MethodInfo> matchOverloads(
+            List<MethodInfo> candidates,
+            Integer arity,
+            List<String> targetParams
+    ) {
+        if (candidates.size() == 1 && targetParams == null && arity == null) {
+            return candidates;
+        }
+
+        // Exact parameter type match when symbol solver supplied parameter types.
+        if (targetParams != null) {
+            List<MethodInfo> exact = new ArrayList<>();
+            for (MethodInfo candidate : candidates) {
+                if (candidate.erasedSimpleParamTypes().equals(targetParams)) {
+                    exact.add(candidate);
+                }
+            }
+            if (!exact.isEmpty()) {
+                return exact;
+            }
+        }
+
+        // Arity match (exact or varargs-compatible).
+        if (arity != null) {
+            List<MethodInfo> exactArity = new ArrayList<>();
+            List<MethodInfo> varArgsMatch = new ArrayList<>();
+            for (MethodInfo candidate : candidates) {
+                int paramCount = candidate.erasedSimpleParamTypes().size();
+                if (paramCount == arity) {
+                    exactArity.add(candidate);
+                } else if (candidate.varArgs() && arity >= Math.max(0, paramCount - 1)) {
+                    varArgsMatch.add(candidate);
+                }
+            }
+            if (!exactArity.isEmpty()) {
+                return exactArity;
+            }
+            if (!varArgsMatch.isEmpty()) {
+                return varArgsMatch;
+            }
+            // Fall back to name match only when unambiguous.
+            return candidates.size() == 1 ? candidates : List.of();
+        }
+
+        // No arity (e.g. method reference): link all matching names.
+        return candidates;
+    }
+
+    private String erasedSimpleParamType(String type) {
+        String s = type == null ? "" : type.trim();
+        int angle = s.indexOf('<');
+        if (angle >= 0) {
+            s = s.substring(0, angle).trim();
+        }
+        if (s.endsWith("...")) {
+            s = s.substring(0, s.length() - 3).trim();
+        }
+        String arraySuffix = "";
+        while (s.endsWith("[]")) {
+            arraySuffix += "[]";
+            s = s.substring(0, s.length() - 2).trim();
+        }
+        int lastDot = s.lastIndexOf('.');
+        String simple = lastDot >= 0 ? s.substring(lastDot + 1) : s;
+        return simple + arraySuffix;
     }
 
     public void failScan(String scanId, String errorMessage) {
