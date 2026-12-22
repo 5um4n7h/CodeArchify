@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import dagre from "@dagrejs/dagre";
 import "@xyflow/react/dist/style.css";
+import {authFetch} from "./auth";
 
 import {
     Background,
@@ -91,7 +92,7 @@ const NODE_WIDTH = 220;
 const NODE_HEIGHT = 64;
 
 async function getGraph(url: string): Promise<GraphResponse> {
-    const response = await fetch(url);
+    const response = await authFetch(url);
 
     if (!response.ok) {
         throw new Error(await response.text());
@@ -399,7 +400,7 @@ export default function ArchitectureGraph({
             `${baseUrl}/nodes/${encodeURIComponent(selectedNode.data.kind)}` +
             `/${encodeURIComponent(nodeId)}/impact`;
 
-        fetch(url)
+        authFetch(url)
             .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Impact failed"))))
             .then((data: ImpactResponse) => {
                 if (!cancelled) {
@@ -427,7 +428,7 @@ export default function ArchitectureGraph({
         const nodeId = selectedNode.id;
         const analysisBase = baseUrl.replace(/\/graph$/, "/analysis");
 
-        fetch(
+        authFetch(
             `${analysisBase}/coupling` +
             `?nodeKind=${encodeURIComponent(selectedNode.data.kind)}` +
             `&nodeId=${encodeURIComponent(nodeId)}`,
@@ -461,7 +462,7 @@ export default function ArchitectureGraph({
         const nodeId = selectedNode.id;
         const url = `${baseUrl}/nodes/METHOD/${encodeURIComponent(nodeId)}/calls`;
 
-        fetch(url)
+        authFetch(url)
             .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Calls failed"))))
             .then((data: CallHierarchyResponse) => {
                 if (!cancelled) {
@@ -489,7 +490,7 @@ export default function ArchitectureGraph({
         const nodeId = selectedNode.id;
         const analysisBase = baseUrl.replace(/\/graph$/, "/analysis");
 
-        fetch(
+        authFetch(
             `${analysisBase}/coupling` +
             `?nodeKind=${encodeURIComponent(selectedNode.data.kind)}` +
             `&nodeId=${encodeURIComponent(nodeId)}`,

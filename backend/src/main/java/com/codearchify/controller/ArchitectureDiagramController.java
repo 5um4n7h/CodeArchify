@@ -1,9 +1,10 @@
 package com.codearchify.controller;
 
-import com.codearchify.config.UserIdentityFilter;
 import com.codearchify.service.ArchitectureDiagramService;
 import com.codearchify.service.ArchitectureDiagramService.DiagramResponse;
 import com.codearchify.service.ProjectService;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -22,11 +23,11 @@ public class ArchitectureDiagramController {
 
     @GetMapping("/architecture")
     public DiagramResponse getArchitectureDiagram(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return diagramService.getArchitectureDiagram(projectId, scanId);
     }
 }

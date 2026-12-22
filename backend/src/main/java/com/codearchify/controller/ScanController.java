@@ -1,13 +1,14 @@
 package com.codearchify.controller;
 
 
-import com.codearchify.config.UserIdentityFilter;
 import com.codearchify.service.ProjectService;
 import com.codearchify.service.ScanProgressService;
 import com.codearchify.service.ScanQueryService;
 import com.codearchify.service.ScanService;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -37,11 +38,11 @@ public class ScanController {
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ScanAcceptedResponse> upload(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @RequestPart("file") MultipartFile file
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         if (file.isEmpty()) {
             throw new IllegalArgumentException("ZIP file is required");
         }
@@ -58,30 +59,30 @@ public class ScanController {
 
     @GetMapping
     public List<ScanQueryService.ScanResponse> getScans(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return scanQueryService.getScans(projectId);
     }
 
     @GetMapping("/{scanId}")
     public ScanQueryService.ScanResponse getScan(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return scanQueryService.getScan(projectId, scanId);
     }
 
     @GetMapping(path = "/{scanId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamScanProgress(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         scanQueryService.getScan(projectId, scanId);
         return scanProgressService.subscribe(scanId);
     }
@@ -89,12 +90,12 @@ public class ScanController {
 
     @PatchMapping("/{scanId}")
     public ResponseEntity<ScanQueryService.ScanResponse> renameScan(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId,
             @RequestBody RenameScanRequest request
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return ResponseEntity.ok(
                 scanService.renameScan(
                         projectId,
@@ -106,11 +107,11 @@ public class ScanController {
 
     @DeleteMapping("/{scanId}")
     public ResponseEntity<Void> deleteScan(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         scanService.deleteScan(projectId, scanId);
         return ResponseEntity.noContent().build();
     }

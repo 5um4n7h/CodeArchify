@@ -1,6 +1,5 @@
 package com.codearchify.controller;
 
-import com.codearchify.config.UserIdentityFilter;
 import com.codearchify.service.CircularDependencyService;
 import com.codearchify.service.CircularDependencyService.CircularDependencyResponse;
 import com.codearchify.service.CouplingMetricsService;
@@ -14,6 +13,8 @@ import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 @RestController
 @RequestMapping("/api/projects/{projectId}/scans/{scanId}/analysis")
@@ -37,33 +38,33 @@ public class ScanAnalysisController {
 
     @GetMapping("/circular-dependencies")
     public CircularDependencyResponse getCircularDependencies(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return circularDependencyService.getCircularDependencies(projectId, scanId);
     }
 
     @GetMapping("/unreachable-code")
     public UnreachableCodeResponse getUnreachableCode(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return unreachableCodeService.getUnreachableCode(projectId, scanId);
     }
 
     @GetMapping("/coupling")
     public CouplingMetricsResponse getCouplingMetrics(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId,
             @RequestParam String nodeKind,
             @RequestParam String nodeId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return couplingMetricsService.getCouplingMetrics(projectId, scanId, nodeKind, nodeId);
     }
 }

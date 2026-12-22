@@ -1,11 +1,14 @@
-import {useEffect, useState, type FormEvent} from "react";
+import {useEffect, useRef, useState, type FormEvent} from "react";
 import "./App.css";
 import ArchitectureGraph from "./ArchitectureGraph";
+import {authFetch, clearAccessToken, getStoredUsername, setAccessToken} from "./auth";
 import {
     deleteProject,
     deleteScan,
     renameProject,
     renameScan,
+    signupOrLogin,
+    subscribeToScanProgress,
 } from "./api";
 
 type Project = {
@@ -68,7 +71,7 @@ type ScanProgress = {
 };
 
 async function api<T>(url: string, options?: RequestInit): Promise<T> {
-    const response = await fetch(url, options);
+    const response = await authFetch(url, options);
 
     if (!response.ok) {
         const message = await response.text();
@@ -79,6 +82,12 @@ async function api<T>(url: string, options?: RequestInit): Promise<T> {
 }
 
 function App() {
+    const [authenticatedUser, setAuthenticatedUser] = useState<string | null>(getStoredUsername);
+    const [authUsername, setAuthUsername] = useState("");
+    const [authPassword, setAuthPassword] = useState("");
+    const [authBusy, setAuthBusy] = useState(false);
+    const [authError, setAuthError] = useState("");
+    const progressCleanup = useRef<(() => void) | null>(null);
     const [projects, setProjects] = useState<Project[]>([]);
     const [selectedProjectId, setSelectedProjectId] = useState("");
     const [scans, setScans] = useState<Scan[]>([]);
@@ -108,6 +117,38 @@ function App() {
         (project) => project.projectId === selectedProjectId,
     );
     const selectedScan = scans.find((scan) => scan.scanId === selectedScanId);
+
+    function logout() {
+        progressCleanup.current?.();
+        progressCleanup.current = null;
+        clearAccessToken();
+        setAuthenticatedUser(null);
+        setProjects([]);
+        setScans([]);
+        setSelectedProjectId("");
+        setSelectedScanId("");
+        setScanProgress(null);
+        setCircularDeps(null);
+        setUnreachableCode(null);
+        setError("");
+        setActiveTab("projects");
+    }
+
+    async function submitAuth(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        setAuthBusy(true);
+        setAuthError("");
+        try {
+            const result = await signupOrLogin(authUsername.toLowerCase(), authPassword);
+            setAccessToken(result.token, result.username);
+            setAuthenticatedUser(result.username);
+            setAuthPassword("");
+        } catch (e) {
+            setAuthError(e instanceof Error ? e.message : "Could not sign up or log in");
+        } finally {
+            setAuthBusy(false);
+        }
+    }
 
     async function loadScans(projectId: string) {
         const result = await api<Scan[]>(
@@ -253,6 +294,16 @@ function App() {
     }
 
     useEffect(() => {
+        const handleAuthExpired = () => {
+            logout();
+            setAuthError("Your session expired. Please sign in again.");
+        };
+        window.addEventListener("auth-expired", handleAuthExpired);
+        return () => window.removeEventListener("auth-expired", handleAuthExpired);
+    }, []);
+
+    useEffect(() => {
+        if (!authenticatedUser) return;
         let cancelled = false;
 
         api<Project[]>("/api/projects")
@@ -276,10 +327,10 @@ function App() {
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [authenticatedUser]);
 
     useEffect(() => {
-        if (!selectedProjectId) return;
+        if (!authenticatedUser || !selectedProjectId) return;
 
         let cancelled = false;
 
@@ -303,11 +354,12 @@ function App() {
         return () => {
             cancelled = true;
         };
-    }, [selectedProjectId]);
+    }, [authenticatedUser, selectedProjectId]);
 
     useEffect(() => {
         if (
-            activeTab !== "error-analysis"
+            !authenticatedUser
+            || activeTab !== "error-analysis"
             || !selectedProjectId
             || !selectedScanId
             || selectedScan?.status.toUpperCase() !== "COMPLETED"
@@ -346,7 +398,7 @@ function App() {
         return () => {
             cancelled = true;
         };
-    }, [activeTab, selectedProjectId, selectedScanId, selectedScan?.status]);
+    }, [authenticatedUser, activeTab, selectedProjectId, selectedScanId, selectedScan?.status]);
 
     async function createProject(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -412,36 +464,35 @@ function App() {
             setZipFile(null);
 
             const projectId = selectedProjectId;
-            const source = new EventSource(
+            progressCleanup.current?.();
+            progressCleanup.current = subscribeToScanProgress(
                 `/api/projects/${encodeURIComponent(projectId)}/scans/${encodeURIComponent(result.scanId)}/events`,
-            );
+                (data) => {
+                    setScanProgress(data);
 
-            source.addEventListener("progress", (progressEvent) => {
-                const data = JSON.parse(progressEvent.data) as ScanProgress;
-                setScanProgress(data);
-
-                if (data.status === "COMPLETED" || data.status === "FAILED") {
-                    source.close();
-                    void loadScans(projectId);
-                    if (data.status === "COMPLETED") {
-                        setActiveTab("architecture");
-                    } else if (data.errorMessage) {
-                        setError(data.errorMessage);
+                    if (data.status === "COMPLETED" || data.status === "FAILED") {
+                        progressCleanup.current?.();
+                        progressCleanup.current = null;
+                        void loadScans(projectId);
+                        if (data.status === "COMPLETED") {
+                            setActiveTab("architecture");
+                        } else if (data.errorMessage) {
+                            setError(data.errorMessage);
+                        }
+                        setBusy(false);
+                        window.setTimeout(() => {
+                            setScanProgress((current) =>
+                                current?.scanId === data.scanId ? null : current,
+                            );
+                        }, 3000);
                     }
+                },
+                () => {
+                    progressCleanup.current = null;
+                    void loadScans(projectId);
                     setBusy(false);
-                    window.setTimeout(() => {
-                        setScanProgress((current) =>
-                            current?.scanId === data.scanId ? null : current,
-                        );
-                    }, 3000);
-                }
-            });
-
-            source.onerror = () => {
-                source.close();
-                void loadScans(projectId);
-                setBusy(false);
-            };
+                },
+            );
         } catch (e) {
             setError(e instanceof Error ? e.message : "Could not upload ZIP");
             setBusy(false);
@@ -492,6 +543,68 @@ function App() {
         }
     }
 
+    if (!authenticatedUser) {
+        return (
+            <div className="app-shell">
+                <aside className="drawer">
+                    <div className="brand">
+                        <strong>CodeArchify</strong>
+                        <span>Java architecture explorer</span>
+                    </div>
+                </aside>
+                <main className="main-content auth-main">
+                    <header className="page-header">
+                        <div>
+                            <p className="eyebrow">Code Architecture Intelligence</p>
+                            <h1>Sign up or log in</h1>
+                            <p>Enter your account details to continue.</p>
+                        </div>
+                    </header>
+                    <div className="auth-content">
+                        <section className="card auth-card">
+                            <h2>Welcome to CodeArchify</h2>
+                            <p className="muted">
+                                A new username creates an account. Existing usernames log in with the matching password.
+                            </p>
+                            {authError && <div className="error-banner" role="alert">{authError}</div>}
+                            <form className="form-stack" onSubmit={submitAuth}>
+                                <label>
+                                    Username
+                                    <input
+                                        required
+                                        minLength={3}
+                                        maxLength={12}
+                                        pattern="[A-Za-z0-9]{3,12}"
+                                        autoComplete="username"
+                                        value={authUsername}
+                                        onChange={(event) => setAuthUsername(event.target.value.toLowerCase())}
+                                        placeholder="3–12 letters or numbers"
+                                    />
+                                </label>
+                                <label>
+                                    Password
+                                    <input
+                                        type="password"
+                                        required
+                                        minLength={6}
+                                        maxLength={12}
+                                        autoComplete="current-password"
+                                        value={authPassword}
+                                        onChange={(event) => setAuthPassword(event.target.value)}
+                                        placeholder="6–12 characters"
+                                    />
+                                </label>
+                                <button type="submit" disabled={authBusy}>
+                                    {authBusy ? "Please wait…" : "Signup/Login"}
+                                </button>
+                            </form>
+                        </section>
+                    </div>
+                </main>
+            </div>
+        );
+    }
+
     return (
         <>
             <div className="app-shell">
@@ -499,6 +612,15 @@ function App() {
                     <div className="brand">
                         <strong>CodeArchify</strong>
                         <span>Java architecture explorer</span>
+                    </div>
+
+                    <div className="drawer-user">
+                        <span className="drawer-username" title={authenticatedUser}>
+                            {authenticatedUser}
+                        </span>
+                        <button type="button" className="drawer-logout" onClick={logout}>
+                            Logout
+                        </button>
                     </div>
 
                     <label className="project-picker">

@@ -1,9 +1,10 @@
 package com.codearchify.controller;
 
-import com.codearchify.config.UserIdentityFilter;
 import com.codearchify.dto.GraphResponse;
 import com.codearchify.service.ProjectService;
 import com.codearchify.service.ScanGraphQueryService;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -22,46 +23,46 @@ public class ScanGraphController {
 
     @GetMapping
     public GraphResponse getInitialGraph(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return graphQueryService.getInitialGraph(projectId, scanId);
     }
 
     @GetMapping("/nodes/{kind}/{nodeId}/children")
     public GraphResponse getChildren(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId,
             @PathVariable String kind,
             @PathVariable String nodeId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return graphQueryService.getChildren(projectId, scanId, kind, nodeId);
     }
 
     @GetMapping("/nodes/{kind}/{nodeId}/impact")
     public ScanGraphQueryService.ImpactResponse getImpact(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId,
             @PathVariable String kind,
             @PathVariable String nodeId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return graphQueryService.getImpact(projectId, scanId, kind, nodeId);
     }
 
     @GetMapping("/nodes/METHOD/{nodeId}/calls")
     public ScanGraphQueryService.CallHierarchyResponse getMethodCallHierarchy(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @PathVariable String scanId,
             @PathVariable String nodeId
     ) {
-        projectService.requireOwnedProject(projectId, userId);
+        projectService.requireOwnedProject(projectId, jwt.getSubject());
         return graphQueryService.getMethodCallHierarchy(projectId, scanId, nodeId);
     }
 }

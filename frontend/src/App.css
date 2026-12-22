@@ -51,10 +51,60 @@
     line-height: 1.4;
 }
 
-.form-stack label {
+.drawer-user {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 2px 16px;
+    padding: 10px;
+    background: #1d2c42;
+    border-radius: 8px;
+}
+
+.drawer-username {
+    min-width: 0;
+    overflow: hidden;
+    color: #f8fafc;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+}
+
+.drawer-logout {
+    flex-shrink: 0;
+    padding: 6px 9px;
+    color: #dbeafe;
+    background: #344967;
+}
+
+.auth-main {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+}
+
+.auth-card {
+    width: min(460px, 100%);
+}
+
+.auth-card h2 {
+    margin-bottom: 8px;
+}
+
+.auth-card .error-banner {
+    margin: 18px 0 0;
+}
+
+.auth-content {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    justify-items: center;
+    padding-bottom: 48px;
+}
+
+.auth-card button {
+    min-height: 42px;
 }
 
 .project-picker {

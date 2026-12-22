@@ -33,6 +33,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final int windowMinutes;
     private final int projectCreateLimit;
     private final int scanUploadLimit;
+    private final int authLimit;
     private final int generalApiLimit;
 
     public RateLimitFilter(
@@ -40,6 +41,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             @Value("${app.rate-limit.window-minutes:10}") int windowMinutes,
             @Value("${app.rate-limit.project-create-limit:5}") int projectCreateLimit,
             @Value("${app.rate-limit.scan-upload-limit:5}") int scanUploadLimit,
+            @Value("${app.rate-limit.auth-limit:10}") int authLimit,
             @Value("${app.rate-limit.general-api-limit:100}") int generalApiLimit
     ) {
         this.enabled = enabled;
@@ -47,6 +49,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         this.windowMillis = Duration.ofMinutes(this.windowMinutes).toMillis();
         this.projectCreateLimit = Math.max(1, projectCreateLimit);
         this.scanUploadLimit = Math.max(1, scanUploadLimit);
+        this.authLimit = Math.max(1, authLimit);
         this.generalApiLimit = Math.max(1, generalApiLimit);
     }
 
@@ -98,6 +101,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private BucketRule resolveRule(String method, String path) {
+        if ("POST".equalsIgnoreCase(method) && "/api/auth/signup-login".equals(path)) {
+            return new BucketRule("AUTH", authLimit);
+        }
         if ("POST".equalsIgnoreCase(method)) {
             if ("/api/projects".equals(path)) {
                 return new BucketRule("PROJECT_CREATE", projectCreateLimit);
@@ -110,11 +116,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            int comma = forwarded.indexOf(',');
-            return (comma > 0 ? forwarded.substring(0, comma) : forwarded).trim();
-        }
+        // Avoid trusting spoofable forwarding headers; configure trusted proxy handling upstream.
         return request.getRemoteAddr();
     }
 

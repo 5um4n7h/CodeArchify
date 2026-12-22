@@ -22,6 +22,8 @@ public class Neo4jSchemaInitializer implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         List.of(
                 "CREATE CONSTRAINT scan_id_unique IF NOT EXISTS FOR (s:Scan) REQUIRE s.scanId IS UNIQUE",
+                "CREATE CONSTRAINT user_id_unique IF NOT EXISTS FOR (u:User) REQUIRE u.userId IS UNIQUE",
+                "CREATE CONSTRAINT user_username_unique IF NOT EXISTS FOR (u:User) REQUIRE u.username IS UNIQUE",
                 "CREATE CONSTRAINT package_id_unique IF NOT EXISTS FOR (p:Package) REQUIRE p.packageId IS UNIQUE",
                 "CREATE CONSTRAINT type_id_unique IF NOT EXISTS FOR (t:Type) REQUIRE t.typeId IS UNIQUE",
                 "CREATE CONSTRAINT method_id_unique IF NOT EXISTS FOR (m:Method) REQUIRE m.methodId IS UNIQUE",

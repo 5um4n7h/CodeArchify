@@ -1,10 +1,11 @@
 package com.codearchify.controller;
 
-import com.codearchify.config.UserIdentityFilter;
 import com.codearchify.entity.Project;
 import com.codearchify.service.ProjectService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -23,7 +24,7 @@ public class ProjectController {
 
     @PostMapping
     public ResponseEntity<ProjectResponse> createProject(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @RequestBody CreateProjectRequest request
     ) {
         if (request.name() == null || request.name().isBlank()) {
@@ -32,7 +33,7 @@ public class ProjectController {
             );
         }
 
-        Project project = projectService.create(userId, request.name(), request.description());
+        Project project = projectService.create(jwt.getSubject(), request.name(), request.description());
 
         return ResponseEntity
                 .created(URI.create("/api/projects/" + project.getProjectId()))
@@ -41,9 +42,9 @@ public class ProjectController {
 
     @GetMapping
     public List<ProjectResponse> getProjects(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId
+            @AuthenticationPrincipal Jwt jwt
     ) {
-        return projectService.findAllByUserId(userId)
+        return projectService.findAllByUserId(jwt.getSubject())
                 .stream()
                 .map(this::toResponse)
                 .toList();
@@ -51,10 +52,10 @@ public class ProjectController {
 
     @GetMapping("/{projectId}")
     public ProjectResponse getProject(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId
     ) {
-        Project project = projectService.findByIdAndUserId(projectId, userId)
+        Project project = projectService.findByIdAndUserId(projectId, jwt.getSubject())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Project not found"
                 ));
@@ -64,11 +65,11 @@ public class ProjectController {
 
     @PatchMapping("/{projectId}")
     public ResponseEntity<ProjectResponse> renameProject(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId,
             @RequestBody RenameProjectRequest request
     ) {
-        Project project = projectService.renameProject(projectId, userId, request.name());
+        Project project = projectService.renameProject(projectId, jwt.getSubject(), request.name());
 
         return ResponseEntity.ok(
                 new ProjectResponse(
@@ -82,10 +83,10 @@ public class ProjectController {
 
     @DeleteMapping("/{projectId}")
     public ResponseEntity<Void> deleteProject(
-            @RequestAttribute(UserIdentityFilter.USER_ID_ATTR) String userId,
+            @AuthenticationPrincipal Jwt jwt,
             @PathVariable String projectId
     ) {
-        projectService.deleteProject(projectId, userId);
+        projectService.deleteProject(projectId, jwt.getSubject());
         return ResponseEntity.noContent().build();
     }
 
