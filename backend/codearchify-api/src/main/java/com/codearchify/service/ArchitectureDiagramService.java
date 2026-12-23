@@ -34,12 +34,15 @@ public class ArchitectureDiagramService {
                                     WHERE scan.status = 'COMPLETED'
                                     MATCH (scan)-[:HAS_PACKAGE]->(pkg:Package)
                                     OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
+                                    OPTIONAL MATCH (scan)-[:HAS_MODULE]->(module:Module)-[:CONTAINS]->(pkg)
                                     RETURN DISTINCT
                         project.name AS projectName,
                         scan.name AS scanName,
                         scan.parsedFileCount AS parsedFileCount,
                         pkg.packageId AS packageId,
                         pkg.name AS packageName,
+                        module.moduleId AS moduleId,
+                        module.name AS moduleName,
                         type.typeId AS typeId,
                         type.name AS typeName,
                         type.kind AS typeKind,
@@ -71,6 +74,9 @@ public class ArchitectureDiagramService {
         Map<String, String> typeNodeIds = new LinkedHashMap<>();
         Map<String, String> typeNodeByQualifiedName = new LinkedHashMap<>();
         Map<String, String> typeLabels = new LinkedHashMap<>();
+        Map<String, String> packageModuleIds = new LinkedHashMap<>();
+        Map<String, String> moduleNodeIds = new LinkedHashMap<>();
+        Map<String, String> moduleLabels = new LinkedHashMap<>();
         Map<String, List<String>> packageTypeIds = new LinkedHashMap<>();
         Set<String> edges = new LinkedHashSet<>();
 
@@ -96,6 +102,13 @@ public class ArchitectureDiagramService {
 
             packageLabels.putIfAbsent(packageNodeId, packageName);
             packageTypeIds.computeIfAbsent(packageNodeId, ignored -> new ArrayList<>());
+            String moduleId = value(row, "moduleId");
+            if (moduleId != null) {
+                String moduleNodeId = moduleNodeIds.computeIfAbsent(moduleId,
+                        ignored -> "m" + moduleNodeIds.size());
+                moduleLabels.putIfAbsent(moduleNodeId, value(row, "moduleName"));
+                packageModuleIds.put(packageNodeId, moduleNodeId);
+            }
 
             String typeId = value(row, "typeId");
             if (typeId == null) {
@@ -170,6 +183,22 @@ public class ArchitectureDiagramService {
             }
         }
 
+        var moduleDepRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
+                        MATCH (:Scan {scanId: $scanId})-[:HAS_MODULE]->(src:Module)
+                              -[:DEPENDS_ON_MODULE]->(dst:Module)
+                        RETURN src.moduleId AS srcId, dst.moduleId AS dstId
+                        """)
+                .bind(scanId).to("scanId")
+                .fetch()
+                .all());
+        for (Map<String, Object> dep : moduleDepRows) {
+            String srcNodeId = moduleNodeIds.get(value(dep, "srcId"));
+            String dstNodeId = moduleNodeIds.get(value(dep, "dstId"));
+            if (srcNodeId != null && dstNodeId != null && !srcNodeId.equals(dstNodeId)) {
+                edges.add(srcNodeId + " -.->|depends on| " + dstNodeId);
+            }
+        }
+
         StringBuilder mermaid = new StringBuilder();
         mermaid.append("%% Project: ").append(projectName).append("\n");
         if (scanName != null) {
@@ -181,6 +210,7 @@ public class ArchitectureDiagramService {
         mermaid.append("%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '14px', 'lineColor': '#64748b'}, 'flowchart': {'curve': 'basis', 'rankSpacing': 90, 'nodeSpacing': 35}}}%%\n");
         mermaid.append("flowchart LR\n");
         mermaid.append("  classDef projectNode fill:#4338ca,stroke:#312e81,stroke-width:2px,color:#ffffff,font-weight:bold,rx:8,ry:8;\n");
+        mermaid.append("  classDef moduleNode fill:#ffedd5,stroke:#fdba74,stroke-width:2px,color:#7c2d12,font-weight:bold,rx:8,ry:8;\n");
         mermaid.append("  classDef packageNode fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a,font-weight:bold,rx:6,ry:6;\n");
         mermaid.append("  classDef classNode fill:#ecfdf5,stroke:#10b981,stroke-width:1.5px,color:#065f46,rx:6,ry:6;\n");
         mermaid.append("  classDef interfaceNode fill:#f5f3ff,stroke:#8b5cf6,stroke-width:1.5px,color:#5b21b6,rx:6,ry:6;\n");
@@ -195,15 +225,24 @@ public class ArchitectureDiagramService {
                 .append(escapeLabel("Project: " + projectName))
                 .append("\"]:::projectNode\n");
 
+        moduleLabels.forEach((moduleNodeId, moduleLabel) -> {
+            mermaid.append("  ").append(moduleNodeId).append("[\"")
+                    .append(escapeLabel("Module: " + moduleLabel)).append("\"]:::moduleNode\n");
+            mermaid.append("  ").append(rootId).append(" -->|HAS_MODULE| ")
+                    .append(moduleNodeId).append("\n");
+        });
+
         packageLabels.forEach((pkgNodeId, pkgLabel) -> {
             mermaid.append("  ")
                     .append(pkgNodeId)
                     .append("[\"")
                     .append(escapeLabel(pkgLabel))
                     .append("\"]:::packageNode\n");
+            String parentNodeId = packageModuleIds.getOrDefault(pkgNodeId, rootId);
+            String relationship = parentNodeId.equals(rootId) ? "HAS_PACKAGE" : "CONTAINS";
             mermaid.append("  ")
-                    .append(rootId)
-                    .append(" -->|HAS_PACKAGE| ")
+                    .append(parentNodeId)
+                    .append(" -->|").append(relationship).append("| ")
                     .append(pkgNodeId)
                     .append("\n");
 

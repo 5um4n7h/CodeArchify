@@ -24,6 +24,13 @@ type GraphNodeMetadata = {
     methodCount?: number;
     sourceFileCount?: number;
     typeCounts?: Record<string, number>;
+    detection?: string;
+    moduleType?: string;
+    namedInterfaces?: string[];
+    allowedDependencies?: string[];
+    dependencies?: string[];
+    violations?: string[];
+    packageCount?: number;
 };
 
 type GraphNodeData = {
@@ -402,7 +409,7 @@ export default function ArchitectureGraph({
         return () => {
             cancelled = true;
         };
-    }, [baseUrl]);
+    }, [baseUrl, projectId, scanId]);
 
     useEffect(() => {
         if (
@@ -538,6 +545,7 @@ export default function ArchitectureGraph({
 
         if (
             node.data.kind !== "PACKAGE" &&
+            node.data.kind !== "MODULE" &&
             node.data.kind !== "TYPE"
         ) {
             return;
@@ -664,6 +672,30 @@ export default function ArchitectureGraph({
                                 </p>
                             )}
 
+                            {selectedNode.data.kind === "MODULE" && (
+                                <div className="inspector-section">
+                                    <h4>Spring Modulith module</h4>
+                                    <p>{selectedNode.data.metadata.moduleType ?? "INFERRED"} · {selectedNode.data.metadata.detection ?? "INFERRED"} boundary · {selectedNode.data.metadata.packageCount ?? 0} packages</p>
+                                    <h4>Module dependencies</h4>
+                                    {selectedNode.data.metadata.dependencies?.length ? (
+                                        <ul>{selectedNode.data.metadata.dependencies.map((name) => <li key={name}>{name}</li>)}</ul>
+                                    ) : <p className="muted">No cross-module dependencies found.</p>}
+                                    {Boolean(selectedNode.data.metadata.namedInterfaces?.length) && <>
+                                        <h4>Named interfaces</h4>
+                                        <ul>{selectedNode.data.metadata.namedInterfaces?.map((name) => <li key={name}>{name}</li>)}</ul>
+                                    </>}
+                                    {Boolean(selectedNode.data.metadata.allowedDependencies?.length) && <>
+                                        <h4>Allowed dependencies</h4>
+                                        <ul>{selectedNode.data.metadata.allowedDependencies?.map((name) => <li key={name}>{name}</li>)}</ul>
+                                    </>}
+                                    <h4>Architecture findings</h4>
+                                    {selectedNode.data.metadata.violations?.length ? (
+                                        <ul className="module-violations">{selectedNode.data.metadata.violations.map((finding) => <li key={finding}>{finding}</li>)}</ul>
+                                    ) : <p className="muted">No module violations detected.</p>}
+                                </div>
+                            )}
+
+                            {(selectedNode.data.kind === "PACKAGE" || selectedNode.data.kind === "TYPE") && <>
                             <h4>Imports</h4>
                             {importGroups.length > 0 ? (
                                 <div className="import-groups">
@@ -692,6 +724,7 @@ export default function ArchitectureGraph({
                             ) : (
                                 <p className="muted">No imports found.</p>
                             )}
+                            </>}
 
                             {(selectedNode.data.kind === "PACKAGE"
                                 || selectedNode.data.kind === "TYPE") && (

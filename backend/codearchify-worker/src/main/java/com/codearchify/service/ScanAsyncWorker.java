@@ -1,6 +1,7 @@
 package com.codearchify.service;
 
 import com.codearchify.config.ScanProperties;
+import com.codearchify.dto.ParsedPackageInfo;
 import com.codearchify.dto.ParsedType;
 import com.codearchify.dto.ScanProgressEvent;
 import com.github.javaparser.JavaParser;
@@ -27,7 +28,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -55,19 +55,25 @@ public class ScanAsyncWorker {
     private final ScanProgressPublisher progressService;
     private final ScanProperties scanProperties;
     private final MeterRegistry meterRegistry;
+    private final ProductionJavaSourceFilter productionJavaSourceFilter;
+    private final ModulithAnalyzer modulithAnalyzer;
 
     public ScanAsyncWorker(
             JavaSourceExtractor sourceExtractor,
             ScanGraphWriter graphWriter,
             ScanProgressPublisher progressService,
             ScanProperties scanProperties,
-            MeterRegistry meterRegistry
+            MeterRegistry meterRegistry,
+            ProductionJavaSourceFilter productionJavaSourceFilter,
+            ModulithAnalyzer modulithAnalyzer
     ) {
         this.sourceExtractor = sourceExtractor;
         this.graphWriter = graphWriter;
         this.progressService = progressService;
         this.scanProperties = scanProperties;
         this.meterRegistry = meterRegistry;
+        this.productionJavaSourceFilter = productionJavaSourceFilter;
+        this.modulithAnalyzer = modulithAnalyzer;
     }
 
     @Async
@@ -92,6 +98,7 @@ public class ScanAsyncWorker {
             long totalBytes = 0;
             byte[] buffer = new byte[8192];
             List<JavaSourceEntry> javaSources = new ArrayList<>();
+            List<ParsedPackageInfo> packageInfos = new ArrayList<>();
             Set<Path> sourceRoots = new LinkedHashSet<>();
 
             long extractStartedAt = System.nanoTime();
@@ -104,7 +111,7 @@ public class ScanAsyncWorker {
                         throw new IllegalArgumentException("ZIP contains too many entries");
                     }
 
-                    boolean isJava = isJavaEntry(entry);
+                    boolean isJava = productionJavaSourceFilter.isProductionJava(entry);
                     ByteArrayOutputStream source = isJava ? new ByteArrayOutputStream() : null;
                     long entryBytes = 0;
                     int read;
@@ -125,6 +132,17 @@ public class ScanAsyncWorker {
                     if (source != null) {
                         String normalizedEntryName = entry.getName().replace('\\', '/');
                         String sourceCode = source.toString(StandardCharsets.UTF_8);
+                        if (normalizedEntryName.endsWith("/package-info.java")
+                                || normalizedEntryName.equalsIgnoreCase("package-info.java")) {
+                            var packageInfoResult = new JavaParser(new ParserConfiguration()
+                                    .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE))
+                                    .parse(sourceCode);
+                            packageInfoResult.getResult()
+                                    .ifPresent(unit -> packageInfos.add(sourceExtractor.extractPackageInfo(unit)));
+                            if (!packageInfoResult.isSuccessful()) {
+                                log.warn("Could not read package metadata from {}", normalizedEntryName);
+                            }
+                        }
                         Path extractedFile = resolveSafePath(tempSourceDir, normalizedEntryName);
                         if (extractedFile != null) {
                             Files.createDirectories(extractedFile.getParent());
@@ -166,6 +184,7 @@ public class ScanAsyncWorker {
             List<ParsedType> allTypes = parsedFiles.stream()
                     .flatMap(List::stream)
                     .toList();
+            ModulithAnalyzer.Analysis modulithAnalysis = modulithAnalyzer.analyze(scanId, allTypes, packageInfos);
             log.info("Java parsing complete: totalFiles={}, parsedFiles={}, skippedFiles={}, types={}, elapsedMs={}",
                     totalJavaFiles, totalJavaFiles - skippedFiles.get(), skippedFiles.get(), allTypes.size(),
                     (System.nanoTime() - parseStartedAt) / 1_000_000);
@@ -186,7 +205,7 @@ public class ScanAsyncWorker {
             long writeStartedAt = System.nanoTime();
             try {
                 log.info("Starting graph persistence: parsedFiles={}, types={}", parsedJavaFiles, allTypes.size());
-                graphWriter.writeTypes(scanId, allTypes);
+                graphWriter.writeTypes(scanId, allTypes, modulithAnalysis.modules());
                 progressService.sendProgress(new ScanProgressEvent(
                         scanId, "RUNNING", parsedJavaFiles, totalJavaFiles, 100, null
                 ));
@@ -386,8 +405,4 @@ public class ScanAsyncWorker {
     private record JavaSourceEntry(String entryName, String sourceCode) {
     }
 
-    private boolean isJavaEntry(ZipEntry entry) {
-        return !entry.isDirectory()
-                && entry.getName().toLowerCase(Locale.ROOT).endsWith(".java");
-    }
 }

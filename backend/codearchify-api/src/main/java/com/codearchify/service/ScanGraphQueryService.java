@@ -33,6 +33,66 @@ public class ScanGraphQueryService {
      * Initial graph: project root and its packages.
      */
     public GraphResponse getInitialGraph(String projectId, String scanId) {
+        Collection<Map<String, Object>> moduleRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
+                        MATCH (project:Project {projectId: $projectId})-[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        OPTIONAL MATCH (scan)-[:HAS_MODULE]->(module:Module)
+                        OPTIONAL MATCH (module)-[:DEPENDS_ON_MODULE]->(dependency:Module)
+                        RETURN project.name AS projectName,
+                               module.moduleId AS moduleId,
+                               module.name AS moduleName,
+                               module.basePackage AS basePackage,
+                               module.detection AS detection,
+                               module.moduleType AS moduleType,
+                               module.namedInterfaces AS namedInterfaces,
+                               module.allowedDependencies AS allowedDependencies,
+                               module.dependencies AS dependencies,
+                               module.violations AS violations,
+                               module.packageNames AS packageNames,
+                               collect(DISTINCT dependency.moduleId) AS dependencyIds
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .fetch()
+                .all());
+
+        if (moduleRows.stream().anyMatch(row -> stringValue(row.get("moduleId")) != null)) {
+            Map<String, Object> firstRow = moduleRows.iterator().next();
+            String rootId = "project:" + projectId;
+            List<GraphNode> nodes = new ArrayList<>();
+            List<GraphEdge> edges = new ArrayList<>();
+            nodes.add(new GraphNode(rootId, "Project: " + stringValue(firstRow.get("projectName")),
+                    "PROJECT", true, Map.of("kind", "PROJECT", "name", stringValue(firstRow.get("projectName")))));
+            Set<String> emittedModules = new LinkedHashSet<>();
+            Set<String> emittedEdges = new LinkedHashSet<>();
+            for (Map<String, Object> row : moduleRows) {
+                String moduleId = stringValue(row.get("moduleId"));
+                if (moduleId == null) continue;
+                if (emittedModules.add(moduleId)) {
+                    List<String> packageNames = stringList(row.get("packageNames"));
+                    nodes.add(new GraphNode(moduleId, stringValue(row.get("moduleName")), "MODULE", false,
+                            Map.of("kind", "MODULE",
+                                    "name", stringValue(row.get("moduleName")),
+                                    "qualifiedName", stringValue(row.get("basePackage")),
+                                    "detection", stringValue(row.get("detection")),
+                                    "moduleType", stringValue(row.get("moduleType")),
+                                    "namedInterfaces", stringList(row.get("namedInterfaces")),
+                                    "allowedDependencies", stringList(row.get("allowedDependencies")),
+                                    "dependencies", stringList(row.get("dependencies")),
+                                    "violations", stringList(row.get("violations")),
+                                    "packageCount", packageNames.size())));
+                    edges.add(new GraphEdge(rootId + "->" + moduleId, rootId, moduleId, "HAS_MODULE"));
+                }
+                for (String dependencyId : stringList(row.get("dependencyIds"))) {
+                    String edgeId = moduleId + "->" + dependencyId + ":DEPENDS_ON_MODULE";
+                    if (emittedEdges.add(edgeId)) {
+                        edges.add(new GraphEdge(edgeId, moduleId, dependencyId, "DEPENDS_ON"));
+                    }
+                }
+            }
+            return new GraphResponse(nodes, edges);
+        }
+
         Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (project:Project {projectId: $projectId})
                               -[:HAS_SCAN]->
@@ -136,13 +196,46 @@ public class ScanGraphQueryService {
             String nodeId
     ) {
         return switch (kind.toUpperCase(Locale.ROOT)) {
+            case "MODULE" -> getModulePackages(projectId, scanId, nodeId);
             case "PACKAGE" -> getPackageTypes(projectId, scanId, nodeId);
             case "TYPE" -> getTypeMethods(projectId, scanId, nodeId);
             default -> throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Expandable kinds are PACKAGE and TYPE"
+                    "Expandable kinds are MODULE, PACKAGE and TYPE"
             );
         };
+    }
+
+    private GraphResponse getModulePackages(String projectId, String scanId, String moduleId) {
+        Collection<Map<String, Object>> rows = neo4jReadRetry.execute(() -> neo4jClient.query("""
+                        MATCH (project:Project {projectId: $projectId})-[:HAS_SCAN]->(scan:Scan {scanId: $scanId})
+                        WHERE scan.status = 'COMPLETED'
+                        MATCH (scan)-[:HAS_MODULE]->(module:Module {moduleId: $nodeId})
+                        OPTIONAL MATCH (module)-[:CONTAINS]->(pkg:Package)
+                        OPTIONAL MATCH (pkg)-[:CONTAINS]->(type:Type)
+                        RETURN module.moduleId AS moduleId,
+                               pkg.packageId AS packageId,
+                               pkg.name AS packageName,
+                               count(DISTINCT type) AS typeCount
+                        ORDER BY packageName
+                        """)
+                .bind(projectId).to("projectId")
+                .bind(scanId).to("scanId")
+                .bind(moduleId).to("nodeId")
+                .fetch()
+                .all());
+        if (rows.isEmpty()) throw notFound("Module not found in this scan");
+        List<GraphNode> nodes = new ArrayList<>();
+        List<GraphEdge> edges = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            String packageId = stringValue(row.get("packageId"));
+            if (packageId == null) continue;
+            String packageName = stringValue(row.get("packageName"));
+            nodes.add(new GraphNode(packageId, packageName, "PACKAGE", false,
+                    Map.of("kind", "PACKAGE", "name", packageName, "typeCount", row.get("typeCount"))));
+            edges.add(new GraphEdge(moduleId + "->" + packageId, moduleId, packageId, "CONTAINS"));
+        }
+        return new GraphResponse(nodes, edges);
     }
 
     private GraphResponse getPackageTypes(

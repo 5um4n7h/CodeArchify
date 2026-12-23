@@ -3,6 +3,7 @@ package com.codearchify.service;
 
 import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.dto.ParsedMethod;
+import com.codearchify.dto.ParsedModule;
 import com.codearchify.dto.ParsedType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -93,7 +94,7 @@ public class ScanGraphWriter {
 
     private static final int BATCH_SIZE = 500;
 
-    public void writeTypes(String scanId, List<ParsedType> types) {
+    public void writeTypes(String scanId, List<ParsedType> types, List<ParsedModule> modules) {
         if (types == null || types.isEmpty()) {
             log.warn("No parsed types to persist for scanId={}", scanId);
             return;
@@ -173,6 +174,72 @@ public class ScanGraphWriter {
                     .bind(scanId).to("scanId")
                     .bind(batch).to("rows")
                     .run();
+        }
+
+        List<Map<String, Object>> moduleRows = modules.stream().map(module -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("moduleId", module.moduleId());
+            row.put("name", module.name());
+            row.put("basePackage", module.basePackage());
+            row.put("detection", module.detection());
+            row.put("moduleType", module.moduleType());
+            row.put("namedInterfaces", module.namedInterfaces());
+            row.put("allowedDependencies", module.allowedDependencies());
+            row.put("dependencies", module.dependencies());
+            row.put("violations", module.violations());
+            row.put("packageNames", module.packageNames());
+            row.put("packageIds", module.packageNames().stream().map(name -> scanId + ":" + name).toList());
+            row.put("dependencyIds", module.dependencyIds());
+            return row;
+        }).toList();
+        if (!moduleRows.isEmpty()) {
+            neo4jClient.query("""
+                            UNWIND $rows AS row
+                            MATCH (s:Scan {scanId: $scanId})
+                            MERGE (s)-[:HAS_MODULE]->(m:Module {moduleId: row.moduleId})
+                            SET m.name = row.name,
+                                m.basePackage = row.basePackage,
+                                m.detection = row.detection,
+                                m.moduleType = row.moduleType,
+                                m.namedInterfaces = row.namedInterfaces,
+                                m.allowedDependencies = row.allowedDependencies,
+                                m.dependencies = row.dependencies,
+                                m.violations = row.violations,
+                                m.packageNames = row.packageNames
+                            """)
+                    .bind(scanId).to("scanId")
+                    .bind(moduleRows).to("rows")
+                    .run();
+            List<Map<String, Object>> modulePackageRows = modules.stream()
+                    .flatMap(module -> module.packageNames().stream()
+                            .map(packageName -> Map.<String, Object>of(
+                                    "moduleId", module.moduleId(), "packageId", scanId + ":" + packageName)))
+                    .toList();
+            if (!modulePackageRows.isEmpty()) {
+                neo4jClient.query("""
+                                UNWIND $rows AS row
+                                MATCH (m:Module {moduleId: row.moduleId})
+                                MATCH (p:Package {packageId: row.packageId})
+                                MERGE (m)-[:CONTAINS]->(p)
+                                """)
+                        .bind(modulePackageRows).to("rows")
+                        .run();
+            }
+            List<Map<String, Object>> moduleDependencyRows = modules.stream()
+                    .flatMap(module -> module.dependencyIds().stream()
+                            .map(dependencyId -> Map.<String, Object>of(
+                                    "moduleId", module.moduleId(), "dependencyId", dependencyId)))
+                    .toList();
+            if (!moduleDependencyRows.isEmpty()) {
+                neo4jClient.query("""
+                                UNWIND $rows AS row
+                                MATCH (source:Module {moduleId: row.moduleId})
+                                MATCH (target:Module {moduleId: row.dependencyId})
+                                MERGE (source)-[:DEPENDS_ON_MODULE]->(target)
+                                """)
+                        .bind(moduleDependencyRows).to("rows")
+                        .run();
+            }
         }
 
         int typeBatchNumber = 0;

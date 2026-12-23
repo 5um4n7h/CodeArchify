@@ -1,6 +1,8 @@
 package com.codearchify.service;
 
 import com.codearchify.dto.ParsedMethod;
+import com.codearchify.dto.ParsedAnnotation;
+import com.codearchify.dto.ParsedPackageInfo;
 import com.codearchify.dto.ParsedParameter;
 import com.codearchify.dto.ParsedType;
 import com.github.javaparser.ast.CompilationUnit;
@@ -50,7 +52,6 @@ public class JavaSourceExtractor {
                 .toList();
 
         List<String> packageImports = unit.getImports().stream()
-                .filter(importDecl -> !importDecl.isStatic())
                 .map(importDecl -> importDecl.getNameAsString()
                         + (importDecl.isAsterisk() ? ".*" : ""))
                 .distinct()
@@ -72,6 +73,38 @@ public class JavaSourceExtractor {
         }
 
         return result;
+    }
+
+    public ParsedPackageInfo extractPackageInfo(CompilationUnit unit) {
+        String packageName = unit.getPackageDeclaration()
+                .map(declaration -> declaration.getNameAsString())
+                .orElse("");
+        List<ParsedAnnotation> annotations = unit.getPackageDeclaration()
+                .map(declaration -> declaration.getAnnotations().stream()
+                        .map(annotation -> new ParsedAnnotation(annotation.getNameAsString(), annotationAttributes(annotation)))
+                        .toList())
+                .orElse(List.of());
+        return new ParsedPackageInfo(packageName, annotations);
+    }
+
+    private Map<String, String> annotationAttributes(AnnotationExpr annotation) {
+        Map<String, String> attributes = new LinkedHashMap<>();
+        if (annotation instanceof NormalAnnotationExpr normal) {
+            normal.getPairs().forEach(pair -> attributes.put(pair.getNameAsString(), annotationValue(pair.getValue())));
+        } else if (annotation instanceof SingleMemberAnnotationExpr single) {
+            attributes.put("value", annotationValue(single.getMemberValue()));
+        }
+        return attributes;
+    }
+
+    private String annotationValue(Expression expression) {
+        if (expression instanceof StringLiteralExpr literal) {
+            return literal.asString();
+        }
+        if (expression instanceof ArrayInitializerExpr array) {
+            return array.getValues().stream().map(this::annotationValue).collect(Collectors.joining(","));
+        }
+        return expression.toString().replace("\\\"", "\"");
     }
 
     private void collectType(
@@ -222,6 +255,7 @@ public class JavaSourceExtractor {
                 qualifiedName,
                 name,
                 typeKind(type),
+                type.getAnnotations().stream().map(AnnotationExpr::getNameAsString).toList(),
                 extendedTypes,
                 implementedTypes,
                 packageImports,

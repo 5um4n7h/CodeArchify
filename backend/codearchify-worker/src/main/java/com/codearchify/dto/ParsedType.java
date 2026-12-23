@@ -7,6 +7,7 @@ public record ParsedType(
         String qualifiedName,
         String name,
         String kind,
+        List<String> annotations,
         List<String> extendedTypes,
         List<String> implementedTypes,
         List<String> imports,

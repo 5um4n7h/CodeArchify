@@ -498,6 +498,12 @@ button:disabled {
   border-color: #3730a3;
 }
 
+.react-flow__node.graph-node-module {
+  color: #7c2d12;
+  background: #ffedd5;
+  border-color: #fdba74;
+}
+
 .react-flow__node.graph-node-package {
   color: #1e40af;
   background: #dbeafe;
