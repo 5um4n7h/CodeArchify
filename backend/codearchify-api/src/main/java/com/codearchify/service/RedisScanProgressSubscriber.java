@@ -30,9 +30,12 @@ public class RedisScanProgressSubscriber implements MessageListener {
         try {
             String json = new String(message.getBody(), StandardCharsets.UTF_8);
             ScanProgressEvent event = objectMapper.readValue(json, ScanProgressEvent.class);
+            log.info("Received scan progress from Redis: scanId={}, status={}, parsedFiles={}, totalFiles={}, percentage={}",
+                    event.scanId(), event.status(), event.parsedFiles(), event.totalFiles(), event.percentage());
             progressService.sendProgress(event);
         } catch (Exception e) {
-            log.warn("Failed to process scan progress message from Redis: {}", e.getMessage());
+            log.error("Failed to deserialize or forward scan progress message from Redis: channel={}",
+                    new String(message.getChannel(), StandardCharsets.UTF_8), e);
         }
     }
 }

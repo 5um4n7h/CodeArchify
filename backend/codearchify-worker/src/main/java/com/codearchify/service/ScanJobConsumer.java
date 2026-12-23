@@ -34,17 +34,21 @@ public class ScanJobConsumer implements StreamListener<String, MapRecord<String,
         String zipPath = data.get("zipPath");
 
         if (projectId == null || scanId == null || zipPath == null) {
-            log.warn("Discarding malformed scan job record {}: {}", message.getId(), data);
+            log.error("Discarding malformed scan job record: recordId={}, hasProjectId={}, hasScanId={}, hasArchivePath={}",
+                    message.getId(), projectId != null, scanId != null, zipPath != null);
             ack(message);
             return;
         }
 
         try {
-            log.info("Received scan job from stream: scanId={}, recordId={}", scanId, message.getId());
+            log.info("Received scan job: scanId={}, projectId={}, recordId={}",
+                    scanId, projectId, message.getId());
             scanAsyncWorker.processScan(projectId, scanId, Path.of(zipPath));
+            log.info("Dispatched scan to async worker: scanId={}, recordId={}", scanId, message.getId());
             ack(message);
         } catch (Exception e) {
-            log.error("Failed to dispatch scan job scanId={} recordId={}: {}", scanId, message.getId(), e.getMessage());
+            log.error("Failed to dispatch or acknowledge scan job: scanId={}, recordId={}",
+                    scanId, message.getId(), e);
         }
     }
 
@@ -54,5 +58,6 @@ public class ScanJobConsumer implements StreamListener<String, MapRecord<String,
                 RedisConstants.SCAN_WORKERS_GROUP,
                 message.getId()
         );
+        log.debug("Acknowledged scan job: recordId={}", message.getId());
     }
 }

@@ -42,6 +42,9 @@ public class RedisStreamWorkerConfig {
                 StreamOffset.create(RedisConstants.SCAN_JOBS_STREAM, ReadOffset.lastConsumed()),
                 consumer
         );
+        log.info("Configured scan job subscription: stream={}, group={}, consumer={}",
+                RedisConstants.SCAN_JOBS_STREAM, RedisConstants.SCAN_WORKERS_GROUP,
+                consumerName);
         log.info("Registered Redis Stream consumer {} on stream={} group={}",
                 consumerName, RedisConstants.SCAN_JOBS_STREAM, RedisConstants.SCAN_WORKERS_GROUP);
         return container;
@@ -55,8 +58,14 @@ public class RedisStreamWorkerConfig {
                     RedisConstants.SCAN_WORKERS_GROUP
             );
         } catch (Exception e) {
-            // Group already exists (BUSYGROUP) or stream not yet ready; safe to ignore.
-            log.debug("Consumer group initialization note: {}", e.getMessage());
+            String message = e.getMessage() == null ? "" : e.getMessage();
+            if (message.contains("BUSYGROUP")) {
+                log.info("Redis scan consumer group already exists: stream={}, group={}",
+                        RedisConstants.SCAN_JOBS_STREAM, RedisConstants.SCAN_WORKERS_GROUP);
+            } else {
+                log.error("Could not initialize Redis scan consumer group: stream={}, group={}; scan jobs may not be consumed",
+                        RedisConstants.SCAN_JOBS_STREAM, RedisConstants.SCAN_WORKERS_GROUP, e);
+            }
         }
     }
 }

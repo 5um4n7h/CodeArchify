@@ -3,6 +3,8 @@ package com.codearchify.service;
 import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.dto.ScanJobMessage;
 import com.codearchify.repository.ProjectRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -18,6 +20,8 @@ import java.util.UUID;
 
 @Service
 public class ScanService {
+    private static final Logger log = LoggerFactory.getLogger(ScanService.class);
+
     private final ProjectRepository projectRepository;
     private final Neo4jClient neo4jClient;
     private final Neo4jReadRetry neo4jReadRetry;
@@ -36,7 +40,10 @@ public class ScanService {
     }
 
     public ScanSubmission submit(String projectId, MultipartFile archive) {
+        long startedAt = System.nanoTime();
+        log.info("Starting scan submission: projectId={}, uploadBytes={}", projectId, archive.getSize());
         if (!neo4jReadRetry.execute(() -> projectRepository.existsById(projectId))) {
+            log.warn("Scan submission rejected because project does not exist: projectId={}", projectId);
             throw new IllegalArgumentException("Project not found: " + projectId);
         }
 
@@ -50,8 +57,10 @@ public class ScanService {
             tempZipPath = Files.createTempFile("codearchify-scan-", ".zip");
             archive.transferTo(tempZipPath);
         } catch (IOException e) {
+            log.error("Could not store uploaded scan archive: projectId={}", projectId, e);
             throw new IllegalArgumentException("Could not store uploaded ZIP", e);
         }
+        log.info("Stored scan archive: projectId={}, uploadBytes={}", projectId, archive.getSize());
 
         neo4jClient.query("""
                             MATCH (p:Project {projectId: $projectId})
@@ -67,8 +76,16 @@ public class ScanService {
                 .bind(scanId).to("scanId")
                 .bind(scanName).to("name")
                 .run();
+        log.info("Created pending scan record: projectId={}, scanId={}", projectId, scanId);
 
-        scanJobPublisher.publish(new ScanJobMessage(projectId, scanId, tempZipPath.toString()));
+        try {
+            scanJobPublisher.publish(new ScanJobMessage(projectId, scanId, tempZipPath.toString()));
+        } catch (RuntimeException e) {
+            log.error("Failed to enqueue scan job: projectId={}, scanId={}", projectId, scanId, e);
+            throw e;
+        }
+        log.info("Scan submission handed off: projectId={}, scanId={}, elapsedMs={}",
+                projectId, scanId, (System.nanoTime() - startedAt) / 1_000_000);
 
         return new ScanSubmission(scanId, "PENDING", 0);
     }

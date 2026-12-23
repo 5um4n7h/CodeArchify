@@ -16,7 +16,7 @@ public class LoggingScanJobPublisher implements ScanJobPublisher {
 
     @Override
     public void publish(ScanJobMessage message) {
-        log.info("Queued scan job (placeholder publisher): scanId={}, projectId={}, zipPath={}",
-                message.scanId(), message.projectId(), message.zipPath());
+        log.info("Queued scan job (placeholder publisher): scanId={}, projectId={}",
+                message.scanId(), message.projectId());
     }
 }

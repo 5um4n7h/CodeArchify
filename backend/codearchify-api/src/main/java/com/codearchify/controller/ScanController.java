@@ -5,6 +5,8 @@ import com.codearchify.service.ProjectService;
 import com.codearchify.service.ScanProgressService;
 import com.codearchify.service.ScanQueryService;
 import com.codearchify.service.ScanService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -19,6 +21,8 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/projects/{projectId}/scans")
 public class ScanController {
+    private static final Logger log = LoggerFactory.getLogger(ScanController.class);
+
     private final ProjectService projectService;
     private final ScanService scanService;
     private final ScanQueryService scanQueryService;
@@ -43,12 +47,15 @@ public class ScanController {
             @RequestPart("file") MultipartFile file
     ) {
         projectService.requireOwnedProject(projectId, jwt.getSubject());
+        log.info("Received scan upload request: projectId={}, sizeBytes={}", projectId, file.getSize());
         if (file.isEmpty()) {
             throw new IllegalArgumentException("ZIP file is required");
         }
 
         // Service stores the upload safely, creates a Scan, and starts analysis.
         var scan = scanService.submit(projectId, file);
+        log.info("Accepted scan upload: projectId={}, scanId={}, status={}",
+                projectId, scan.scanId(), scan.status());
 
         return ResponseEntity.accepted()
                 .location(URI.create(
@@ -84,6 +91,7 @@ public class ScanController {
     ) {
         projectService.requireOwnedProject(projectId, jwt.getSubject());
         scanQueryService.getScan(projectId, scanId);
+        log.info("Opening scan progress stream: projectId={}, scanId={}", projectId, scanId);
         return scanProgressService.subscribe(scanId);
     }
 

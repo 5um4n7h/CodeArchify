@@ -72,6 +72,7 @@ public class ScanAsyncWorker {
 
     @Async
     public void processScan(String projectId, String scanId, Path zipPath) {
+        long scanStartedAt = System.nanoTime();
         int totalJavaFiles = 0;
         int parsedJavaFiles = 0;
         Path tempSourceDir = null;
@@ -79,6 +80,13 @@ public class ScanAsyncWorker {
         MDC.put("scanId", scanId);
         MDC.put("projectId", projectId);
         try {
+            long archiveBytes = Files.size(zipPath);
+            log.info("Scan worker started: archiveBytes={}, maxEntries={}, maxEntryBytes={}, maxTotalBytes={}",
+                    archiveBytes, scanProperties.getMaxEntries(), scanProperties.getMaxEntryBytes(),
+                    scanProperties.getMaxTotalBytes());
+            progressService.sendProgress(new ScanProgressEvent(
+                    scanId, "RUNNING", 0, 0, 0, null
+            ));
             tempSourceDir = Files.createTempDirectory("codearchify-scan-" + scanId);
             int entries = 0;
             long totalBytes = 0;
@@ -86,6 +94,7 @@ public class ScanAsyncWorker {
             List<JavaSourceEntry> javaSources = new ArrayList<>();
             Set<Path> sourceRoots = new LinkedHashSet<>();
 
+            long extractStartedAt = System.nanoTime();
             Timer.Sample extractSample = Timer.start(meterRegistry);
             try (var zip = new ZipInputStream(Files.newInputStream(zipPath))) {
                 ZipEntry entry = zip.getNextEntry();
@@ -133,6 +142,9 @@ public class ScanAsyncWorker {
             }
 
             totalJavaFiles = javaSources.size();
+            log.info("ZIP extraction complete: entries={}, javaFiles={}, expandedBytes={}, sourceRoots={}, elapsedMs={}",
+                    entries, totalJavaFiles, totalBytes, sourceRoots.size(),
+                    (System.nanoTime() - extractStartedAt) / 1_000_000);
             if (totalJavaFiles == 0) {
                 throw new IllegalArgumentException("ZIP contains no parseable Java files");
             }
@@ -143,6 +155,7 @@ public class ScanAsyncWorker {
 
             JavaSymbolSolver symbolSolver = buildSymbolSolver(tempSourceDir, sourceRoots);
             AtomicInteger skippedFiles = new AtomicInteger(0);
+            long parseStartedAt = System.nanoTime();
             Timer.Sample parseSample = Timer.start(meterRegistry);
             List<List<ParsedType>> parsedFiles;
             try {
@@ -153,6 +166,9 @@ public class ScanAsyncWorker {
             List<ParsedType> allTypes = parsedFiles.stream()
                     .flatMap(List::stream)
                     .toList();
+            log.info("Java parsing complete: totalFiles={}, parsedFiles={}, skippedFiles={}, types={}, elapsedMs={}",
+                    totalJavaFiles, totalJavaFiles - skippedFiles.get(), skippedFiles.get(), allTypes.size(),
+                    (System.nanoTime() - parseStartedAt) / 1_000_000);
 
             if (skippedFiles.get() > 0) {
                 meterRegistry.counter("scan.files.skipped").increment(skippedFiles.get());
@@ -167,12 +183,16 @@ public class ScanAsyncWorker {
             }
 
             Timer.Sample writeSample = Timer.start(meterRegistry);
+            long writeStartedAt = System.nanoTime();
             try {
+                log.info("Starting graph persistence: parsedFiles={}, types={}", parsedJavaFiles, allTypes.size());
                 graphWriter.writeTypes(scanId, allTypes);
                 progressService.sendProgress(new ScanProgressEvent(
                         scanId, "RUNNING", parsedJavaFiles, totalJavaFiles, 100, null
                 ));
                 graphWriter.completeScan(scanId, parsedJavaFiles);
+                log.info("Graph persistence and completion status update finished: elapsedMs={}",
+                        (System.nanoTime() - writeStartedAt) / 1_000_000);
             } finally {
                 writeSample.stop(meterRegistry.timer("scan.graph.write.duration"));
             }
@@ -181,11 +201,20 @@ public class ScanAsyncWorker {
             progressService.sendProgress(new ScanProgressEvent(
                     scanId, "COMPLETED", parsedJavaFiles, totalJavaFiles, 100, null
             ));
+            log.info("Scan completed successfully: parsedFiles={}, totalFiles={}, elapsedMs={}",
+                    parsedJavaFiles, totalJavaFiles, (System.nanoTime() - scanStartedAt) / 1_000_000);
         } catch (Exception e) {
             meterRegistry.counter("scan.failed").increment();
-            log.warn("Scan failed: {}", e.getMessage());
+            log.error("Scan failed: extractedJavaFiles={}, parsedJavaFiles={}, elapsedMs={}",
+                    totalJavaFiles, parsedJavaFiles, (System.nanoTime() - scanStartedAt) / 1_000_000, e);
             String message = e.getMessage() != null ? e.getMessage() : "Scan failed";
-            graphWriter.failScan(scanId, message);
+            try {
+                graphWriter.failScan(scanId, message);
+                log.info("Persisted failed scan status");
+            } catch (Exception statusException) {
+                log.error("Could not persist failed scan status", statusException);
+                e.addSuppressed(statusException);
+            }
             int percentage = totalJavaFiles > 0 ? (parsedJavaFiles * 100) / totalJavaFiles : 0;
             progressService.sendProgress(new ScanProgressEvent(
                     scanId, "FAILED", parsedJavaFiles, totalJavaFiles, percentage, message
@@ -193,6 +222,7 @@ public class ScanAsyncWorker {
         } finally {
             deleteQuietly(zipPath);
             deleteDirectoryQuietly(tempSourceDir);
+            log.info("Scan worker cleanup finished: elapsedMs={}", (System.nanoTime() - scanStartedAt) / 1_000_000);
             MDC.remove("scanId");
             MDC.remove("projectId");
         }
@@ -269,7 +299,8 @@ public class ScanAsyncWorker {
                             .setSymbolResolver(symbolSolver)
             ));
         }
-        log.info("Parsing {} Java files with concurrency={}", javaSources.size(), concurrency);
+        log.info("Starting Java parsing: files={}, concurrency={}, availableProcessors={}",
+                javaSources.size(), concurrency, Runtime.getRuntime().availableProcessors());
 
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<CompletableFuture<List<ParsedType>>> futures = javaSources.stream()
@@ -311,6 +342,7 @@ public class ScanAsyncWorker {
             return sourceExtractor.extract(compilationUnit, entry.entryName());
         } catch (Exception e) {
             log.warn("Skipping Java file {} due to parse/extract error: {}", entry.entryName(), e.getMessage());
+            log.debug("Java file parse/extract failure details: {}", entry.entryName(), e);
             skippedFiles.incrementAndGet();
             return List.of();
         }
@@ -336,7 +368,7 @@ public class ScanAsyncWorker {
         try {
             Files.deleteIfExists(path);
         } catch (IOException e) {
-            log.warn("Could not delete temp scan file {}: {}", path, e.getMessage());
+            log.warn("Could not delete temporary scan file: {}", e.toString());
         }
     }
 
@@ -347,7 +379,7 @@ public class ScanAsyncWorker {
         try (Stream<Path> walk = Files.walk(directory)) {
             walk.sorted(Comparator.reverseOrder()).forEach(this::deleteQuietly);
         } catch (IOException e) {
-            log.warn("Could not clean up temp source dir {}: {}", directory, e.getMessage());
+            log.warn("Could not clean up temporary scan directory: {}", e.toString());
         }
     }
 

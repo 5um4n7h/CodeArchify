@@ -355,10 +355,17 @@ export default function ArchitectureGraph({
 
         async function loadInitialGraph() {
             try {
+                console.info("[CodeArchify graph] Loading initial graph", {projectId, scanId});
                 setError("");
                 expandedIds.current.clear();
 
                 const result = await getGraph(baseUrl);
+                console.info("[CodeArchify graph] Initial graph received", {
+                    projectId,
+                    scanId,
+                    nodes: result.nodes.length,
+                    edges: result.edges.length,
+                });
 
                 if (cancelled) return;
 
@@ -368,8 +375,19 @@ export default function ArchitectureGraph({
                         result.edges.map(toFlowEdge),
                     ),
                 );
+                console.info("[CodeArchify graph] Initial graph rendered", {
+                    projectId,
+                    scanId,
+                    nodes: result.nodes.length,
+                    edges: result.edges.length,
+                });
             } catch (e) {
                 if (!cancelled) {
+                    console.error("[CodeArchify graph] Failed to load or render initial graph", {
+                        projectId,
+                        scanId,
+                        error: e,
+                    });
                     setError(
                         e instanceof Error
                             ? e.message
@@ -526,6 +544,12 @@ export default function ArchitectureGraph({
         }
 
         expandedIds.current.add(node.id);
+        console.info("[CodeArchify graph] Expanding node", {
+            projectId,
+            scanId,
+            kind: node.data.kind,
+            nodeId: node.id,
+        });
         setError("");
 
         try {
@@ -534,6 +558,12 @@ export default function ArchitectureGraph({
                 `/${encodeURIComponent(node.id)}/children`;
 
             const result = await getGraph(url);
+            console.info("[CodeArchify graph] Node expansion received", {
+                scanId,
+                nodeId: node.id,
+                nodes: result.nodes.length,
+                edges: result.edges.length,
+            });
 
             setGraphState((current) => {
                 const knownNodeIds = new Set(
@@ -575,6 +605,11 @@ export default function ArchitectureGraph({
             });
         } catch (e) {
             expandedIds.current.delete(node.id);
+            console.error("[CodeArchify graph] Failed to expand node", {
+                scanId,
+                nodeId: node.id,
+                error: e,
+            });
             setError(
                 e instanceof Error
                     ? e.message

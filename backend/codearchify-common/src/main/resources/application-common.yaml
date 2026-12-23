@@ -21,6 +21,10 @@ spring:
       ssl:
         enabled: ${REDIS_SSL_ENABLED:false}
 
+logging:
+  level:
+    com.codearchify: ${CODEARCHIFY_LOG_LEVEL:INFO}
+
 app:
   neo4j:
     read-retry:

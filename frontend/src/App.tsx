@@ -174,9 +174,14 @@ function App() {
     }
 
     async function loadScans(projectId: string) {
+        console.info("[CodeArchify scan] Loading scan history", {projectId});
         const result = await api<Scan[]>(
             `/api/projects/${encodeURIComponent(projectId)}/scans`,
         );
+        console.info("[CodeArchify scan] Scan history loaded", {
+            projectId,
+            scans: result.map(({scanId, status, parsedFileCount}) => ({scanId, status, parsedFileCount})),
+        });
 
         setScans(result);
         setSelectedScanId((current) => {
@@ -461,6 +466,10 @@ function App() {
 
         const form = event.currentTarget;
 
+        console.info("[CodeArchify scan] Upload started", {
+            projectId: selectedProjectId,
+            uploadBytes: zipFile.size,
+        });
         setError("");
         setBusy(true);
 
@@ -472,6 +481,7 @@ function App() {
                 `/api/projects/${encodeURIComponent(selectedProjectId)}/scans`,
                 {method: "POST", body: formData},
             );
+            console.info("[CodeArchify scan] Upload accepted", result);
 
             await loadScans(selectedProjectId);
             setSelectedScanId(result.scanId);
@@ -491,9 +501,16 @@ function App() {
             progressCleanup.current = subscribeToScanProgress(
                 `/api/projects/${encodeURIComponent(projectId)}/scans/${encodeURIComponent(result.scanId)}/events`,
                 (data) => {
+                    console.info("[CodeArchify scan] Progress update rendered", data);
                     setScanProgress(data);
 
                     if (data.status === "COMPLETED" || data.status === "FAILED") {
+                        console.info("[CodeArchify scan] Scan reached terminal state", {
+                            scanId: data.scanId,
+                            status: data.status,
+                            parsedFiles: data.parsedFiles,
+                            totalFiles: data.totalFiles,
+                        });
                         progressCleanup.current?.();
                         progressCleanup.current = null;
                         void loadScans(projectId);
@@ -510,7 +527,8 @@ function App() {
                         }, 3000);
                     }
                 },
-                () => {
+                (streamError) => {
+                    console.error("[CodeArchify scan] Progress stream ended; refreshing scan history", streamError);
                     progressCleanup.current = null;
                     void loadScans(projectId);
                     setBusy(false);

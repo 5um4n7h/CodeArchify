@@ -2,6 +2,8 @@ package com.codearchify.service;
 
 import com.codearchify.config.ScanProperties;
 import com.codearchify.dto.ScanProgressEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -17,6 +19,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 @Service
 public class ScanProgressService {
+    private static final Logger log = LoggerFactory.getLogger(ScanProgressService.class);
+
     private final ScanProperties scanProperties;
 
     private final Map<String, CopyOnWriteArrayList<SseEmitter>> emitters =
@@ -31,10 +35,16 @@ public class ScanProgressService {
     public SseEmitter subscribe(String scanId) {
         evictExpiredEvents();
         SseEmitter emitter = new SseEmitter(scanProperties.getEmitterTimeoutMs());
-        emitters.computeIfAbsent(scanId, ignored -> new CopyOnWriteArrayList<>())
-                .add(emitter);
+        CopyOnWriteArrayList<SseEmitter> scanEmitters = emitters.computeIfAbsent(
+                scanId, ignored -> new CopyOnWriteArrayList<>());
+        scanEmitters.add(emitter);
+        log.info("Registered scan progress subscriber: scanId={}, subscribers={}, timeoutMs={}",
+                scanId, scanEmitters.size(), scanProperties.getEmitterTimeoutMs());
 
-        Runnable cleanup = () -> removeEmitter(scanId, emitter);
+        Runnable cleanup = () -> {
+            removeEmitter(scanId, emitter);
+            log.debug("Removed scan progress subscriber: scanId={}", scanId);
+        };
         emitter.onCompletion(cleanup);
         emitter.onTimeout(cleanup);
         emitter.onError(ignored -> cleanup.run());
@@ -42,14 +52,19 @@ public class ScanProgressService {
         CachedProgressEvent cached = latestEvents.get(scanId);
         if (cached != null) {
             ScanProgressEvent latest = cached.event();
+            log.info("Replaying latest scan progress to subscriber: scanId={}, status={}, parsedFiles={}, totalFiles={}",
+                    scanId, latest.status(), latest.parsedFiles(), latest.totalFiles());
             try {
                 emitter.send(SseEmitter.event().name("progress").data(latest));
                 if (isTerminal(latest.status())) {
                     emitter.complete();
                 }
             } catch (IOException e) {
+                log.warn("Could not replay scan progress to subscriber: scanId={}", scanId, e);
                 cleanup.run();
             }
+        } else {
+            log.warn("No cached scan progress available when subscriber connected: scanId={}", scanId);
         }
 
         return emitter;
@@ -60,8 +75,13 @@ public class ScanProgressService {
         latestEvents.put(event.scanId(), new CachedProgressEvent(event, System.currentTimeMillis()));
         CopyOnWriteArrayList<SseEmitter> scanEmitters = emitters.get(event.scanId());
         if (scanEmitters == null) {
+            log.info("Cached scan progress with no connected subscribers: scanId={}, status={}, parsedFiles={}, totalFiles={}",
+                    event.scanId(), event.status(), event.parsedFiles(), event.totalFiles());
             return;
         }
+        log.info("Broadcasting scan progress: scanId={}, status={}, parsedFiles={}, totalFiles={}, percentage={}, subscribers={}",
+                event.scanId(), event.status(), event.parsedFiles(), event.totalFiles(),
+                event.percentage(), scanEmitters.size());
 
         for (SseEmitter emitter : scanEmitters) {
             try {
@@ -70,6 +90,8 @@ public class ScanProgressService {
                     emitter.complete();
                 }
             } catch (IOException e) {
+                log.warn("Could not deliver scan progress to subscriber: scanId={}, status={}",
+                        event.scanId(), event.status(), e);
                 removeEmitter(event.scanId(), emitter);
             }
         }

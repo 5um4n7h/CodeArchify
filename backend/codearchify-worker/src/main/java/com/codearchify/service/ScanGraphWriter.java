@@ -4,6 +4,8 @@ package com.codearchify.service;
 import com.codearchify.config.Neo4jReadRetry;
 import com.codearchify.dto.ParsedMethod;
 import com.codearchify.dto.ParsedType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Service;
 
@@ -11,6 +13,8 @@ import java.util.*;
 
 @Service
 public class ScanGraphWriter {
+    private static final Logger log = LoggerFactory.getLogger(ScanGraphWriter.class);
+
     private final Neo4jClient neo4jClient;
     private final Neo4jReadRetry neo4jReadRetry;
 
@@ -91,8 +95,10 @@ public class ScanGraphWriter {
 
     public void writeTypes(String scanId, List<ParsedType> types) {
         if (types == null || types.isEmpty()) {
+            log.warn("No parsed types to persist for scanId={}", scanId);
             return;
         }
+        long writeStartedAt = System.nanoTime();
 
         Map<String, Map<String, Object>> uniquePackages = new LinkedHashMap<>();
         Map<String, List<Map<String, Object>>> typesByLabel = new LinkedHashMap<>();
@@ -145,7 +151,18 @@ public class ScanGraphWriter {
             }
         }
 
+        int methodCount = methodRows.size();
+        int packageBatchCount = (uniquePackages.size() + BATCH_SIZE - 1) / BATCH_SIZE;
+        int typeBatchCount = typesByLabel.values().stream()
+                .mapToInt(rows -> (rows.size() + BATCH_SIZE - 1) / BATCH_SIZE)
+                .sum();
+        int methodBatchCount = (methodCount + BATCH_SIZE - 1) / BATCH_SIZE;
+        log.info("Prepared Neo4j graph writes: packages={}, types={}, methods={}, packageBatches={}, typeBatches={}, methodBatches={}",
+                uniquePackages.size(), types.size(), methodCount, packageBatchCount, typeBatchCount, methodBatchCount);
+
+        int packageBatchNumber = 0;
         for (List<Map<String, Object>> batch : partition(new ArrayList<>(uniquePackages.values()), BATCH_SIZE)) {
+            log.debug("Writing package batch {}/{} (rows={})", ++packageBatchNumber, packageBatchCount, batch.size());
             neo4jClient.query("""
                             UNWIND $rows AS row
                             MATCH (s:Scan {scanId: $scanId})
@@ -158,9 +175,12 @@ public class ScanGraphWriter {
                     .run();
         }
 
+        int typeBatchNumber = 0;
         for (Map.Entry<String, List<Map<String, Object>>> entry : typesByLabel.entrySet()) {
             String setLabelClause = entry.getKey().isEmpty() ? "" : "\n                            SET t:" + entry.getKey();
             for (List<Map<String, Object>> batch : partition(entry.getValue(), BATCH_SIZE)) {
+                log.debug("Writing type batch {}/{} (label={}, rows={})",
+                        ++typeBatchNumber, typeBatchCount, entry.getKey().isEmpty() ? "Type" : entry.getKey(), batch.size());
                 neo4jClient.query("""
                                 UNWIND $rows AS row
                                 MATCH (p:Package {packageId: row.packageId})
@@ -182,7 +202,9 @@ public class ScanGraphWriter {
             }
         }
 
+        int methodBatchNumber = 0;
         for (List<Map<String, Object>> batch : partition(methodRows, BATCH_SIZE)) {
+            log.debug("Writing method batch {}/{} (rows={})", ++methodBatchNumber, methodBatchCount, batch.size());
             neo4jClient.query("""
                             UNWIND $rows AS row
                             MATCH (t:Type {typeId: row.typeId})
@@ -200,6 +222,8 @@ public class ScanGraphWriter {
                     .bind(batch).to("rows")
                     .run();
         }
+        log.info("Finished base graph writes: scanId={}, elapsedMs={}",
+                scanId, (System.nanoTime() - writeStartedAt) / 1_000_000);
     }
 
     private <T> List<List<T>> partition(List<T> items, int size) {
@@ -257,7 +281,8 @@ public class ScanGraphWriter {
     }
 
     public void completeScan(String scanId, int parsedFileCount) {
-
+        long completionStartedAt = System.nanoTime();
+        log.info("Starting graph finalization: scanId={}, parsedFiles={}", scanId, parsedFileCount);
         createPackageDependencyEdges(scanId);
         createMethodCallEdges(scanId);
         clearRawCalls(scanId);
@@ -270,6 +295,8 @@ public class ScanGraphWriter {
                 .bind(scanId).to("scanId")
                 .bind(parsedFileCount).to("parsedFileCount")
                 .run();
+        log.info("Graph finalization and COMPLETED status persisted: scanId={}, elapsedMs={}",
+                scanId, (System.nanoTime() - completionStartedAt) / 1_000_000);
     }
 
     private void clearRawCalls(String scanId) {
@@ -284,6 +311,7 @@ public class ScanGraphWriter {
     }
 
     private void createPackageDependencyEdges(String scanId) {
+        long startedAt = System.nanoTime();
         Collection<Map<String, Object>> packageRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(pkg:Package)
                         RETURN pkg.packageId AS packageId,
@@ -371,6 +399,8 @@ public class ScanGraphWriter {
         }
 
         if (importCounts.isEmpty()) {
+            log.info("No internal package dependency edges found: scanId={}, packages={}, types={}, elapsedMs={}",
+                    scanId, packageRows.size(), typeRows.size(), (System.nanoTime() - startedAt) / 1_000_000);
             return;
         }
 
@@ -395,12 +425,16 @@ public class ScanGraphWriter {
                         """)
                 .bind(dependencies).to("dependencies")
                 .run();
+        log.info("Persisted package dependency edges: scanId={}, packages={}, types={}, edges={}, elapsedMs={}",
+                scanId, packageRows.size(), typeRows.size(), dependencies.size(),
+                (System.nanoTime() - startedAt) / 1_000_000);
     }
 
     private record MethodInfo(String methodId, List<String> erasedSimpleParamTypes, boolean varArgs) {
     }
 
     private void createMethodCallEdges(String scanId) {
+        long startedAt = System.nanoTime();
         Collection<Map<String, Object>> methodRows = neo4jReadRetry.execute(() -> neo4jClient.query("""
                         MATCH (:Scan {scanId: $scanId})-[:HAS_PACKAGE]->(:Package)
                               -[:CONTAINS]->(t:Type)-[:DECLARES]->(m:Method)
@@ -416,6 +450,7 @@ public class ScanGraphWriter {
                 .all());
 
         if (methodRows.isEmpty()) {
+            log.info("No methods available for call-edge generation: scanId={}", scanId);
             return;
         }
 
@@ -499,10 +534,16 @@ public class ScanGraphWriter {
         }
 
         if (edges.isEmpty()) {
+            log.info("No internal method call edges found: scanId={}, methods={}, elapsedMs={}",
+                    scanId, methodRows.size(), (System.nanoTime() - startedAt) / 1_000_000);
             return;
         }
 
-        for (List<Map<String, Object>> batch : partition(edges, BATCH_SIZE)) {
+        List<List<Map<String, Object>>> edgeBatches = partition(edges, BATCH_SIZE);
+        int edgeBatchNumber = 0;
+        for (List<Map<String, Object>> batch : edgeBatches) {
+            log.debug("Writing method-call edge batch {}/{} (rows={})",
+                    ++edgeBatchNumber, edgeBatches.size(), batch.size());
             neo4jClient.query("""
                             UNWIND $edges AS edge
                             MATCH (caller:Method {methodId: edge.callerId})
@@ -512,6 +553,8 @@ public class ScanGraphWriter {
                     .bind(batch).to("edges")
                     .run();
         }
+        log.info("Persisted method-call edges: scanId={}, methods={}, edges={}, elapsedMs={}",
+                scanId, methodRows.size(), edges.size(), (System.nanoTime() - startedAt) / 1_000_000);
     }
 
     private List<MethodInfo> matchOverloads(
@@ -582,6 +625,7 @@ public class ScanGraphWriter {
     }
 
     public void failScan(String scanId, String errorMessage) {
+        log.warn("Persisting FAILED scan status: scanId={}, reason={}", scanId, errorMessage);
         neo4jClient.query("""
                         MATCH (s:Scan {scanId: $scanId})
                         SET s.status = 'FAILED',

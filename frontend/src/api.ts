@@ -46,9 +46,10 @@ export function subscribeToScanProgress(
         percentage: number;
         errorMessage: string | null;
     }) => void,
-    onError: () => void,
+    onError: (error?: unknown) => void,
 ): () => void {
     const controller = new AbortController();
+    console.info("[CodeArchify scan] Connecting to progress stream", {url});
 
     void (async () => {
         const response = await authFetch(url, {
@@ -56,8 +57,9 @@ export function subscribeToScanProgress(
             signal: controller.signal,
         });
         if (!response.ok || !response.body) {
-            throw new Error("Could not connect to scan progress stream");
+            throw new Error(`Could not connect to scan progress stream (HTTP ${response.status})`);
         }
+        console.info("[CodeArchify scan] Progress stream connected", {status: response.status});
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -79,16 +81,31 @@ export function subscribeToScanProgress(
                     .map((line) => line.slice(5).trimStart())
                     .join("\n");
                 if (eventName === "progress" && data) {
-                    onProgress(JSON.parse(data));
+                    try {
+                        onProgress(JSON.parse(data));
+                    } catch (error) {
+                        console.error("[CodeArchify scan] Could not decode progress event", error);
+                        throw error;
+                    }
                 }
             }
         }
-        if (!controller.signal.aborted) onError();
-    })().catch(() => {
-        if (!controller.signal.aborted) onError();
+        if (!controller.signal.aborted) {
+            const error = new Error("Scan progress stream closed before cancellation");
+            console.warn("[CodeArchify scan] Progress stream closed unexpectedly", error);
+            onError(error);
+        }
+    })().catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+            console.error("[CodeArchify scan] Progress stream failed", error);
+            onError(error);
+        }
     });
 
-    return () => controller.abort();
+    return () => {
+        console.info("[CodeArchify scan] Closing progress stream");
+        controller.abort();
+    };
 }
 
 export type Scan = {

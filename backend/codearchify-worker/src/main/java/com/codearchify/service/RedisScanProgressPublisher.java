@@ -45,9 +45,13 @@ public class RedisScanProgressPublisher implements ScanProgressPublisher {
                     json,
                     Duration.ofMillis(scanProperties.getProgressRetentionMs())
             );
-            redisTemplate.convertAndSend(RedisConstants.SCAN_PROGRESS_CHANNEL, json);
+            Long subscribers = redisTemplate.convertAndSend(RedisConstants.SCAN_PROGRESS_CHANNEL, json);
+            log.info("Published scan progress: scanId={}, status={}, parsedFiles={}, totalFiles={}, percentage={}, pubSubSubscribers={}",
+                    event.scanId(), event.status(), event.parsedFiles(), event.totalFiles(),
+                    event.percentage(), subscribers);
         } catch (Exception e) {
-            log.warn("Failed to publish scan progress for {}: {}", event.scanId(), e.getMessage());
+            log.error("Failed to cache or publish scan progress: scanId={}, status={}",
+                    event.scanId(), event.status(), e);
         }
     }
 }
