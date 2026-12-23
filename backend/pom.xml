@@ -51,6 +51,12 @@
                 <artifactId>javaparser-symbol-solver-core</artifactId>
                 <version>${javaparser.version}</version>
             </dependency>
+            <!-- Override transitive Guava version, due to security vulnerabilities -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.8.0-jre</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 </project>
