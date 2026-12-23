@@ -1,0 +1,188 @@
+
+name: CodeArchify CI/CD
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: codearchify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # -----------------------------------------------
+  # 1. BUILD, TEST AND SOURCE SECURITY SCAN
+  # -----------------------------------------------
+  build-and-test:
+    name: Build, Test and Security Scan
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/testpassword
+        ports:
+          - 7474:7474
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p testpassword 'RETURN 1' || exit 1"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 10
+
+    env:
+      NEO4J_URI: bolt://localhost:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: testpassword
+      NEO4J_DATABASE: neo4j
+      REDIS_HOST: localhost
+      REDIS_PORT: 6379
+      JWT_SECRET: github-actions-test-secret
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Java setup
+      - name: Set up Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+
+      # Node setup
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Frontend dependencies and linting
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      # Backend build and tests
+      - name: Make Maven wrapper executable
+        run: chmod +x backend/mvnw
+
+      - name: Build backend and run tests
+        run: |
+          ./backend/mvnw -B -ntp \
+            -f backend/pom.xml \
+            clean \
+            org.jacoco:jacoco-maven-plugin:0.8.14:prepare-agent \
+            verify \
+            org.jacoco:jacoco-maven-plugin:0.8.14:report-aggregate
+
+      # Source security scan
+      # Runs in the same job to reuse the Maven dependency cache.
+      - name: Run Trivy filesystem scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+
+      # Test reports
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-coverage-reports
+          path: |
+            backend/**/target/surefire-reports/
+            backend/**/target/site/jacoco-aggregate/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # -----------------------------------------------
+  # 2. DOCKER BUILD, IMAGE SECURITY SCAN AND PUSH
+  # -----------------------------------------------
+  docker:
+    name: Docker Build and Image Scan
+    runs-on: ubuntu-latest
+    needs: build-and-test
+
+    env:
+      IMAGE_NAME: ghcr.io/5um4n7h/codearchify
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build the existing root-level Dockerfile.
+      - name: Build Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: |
+            ghcr.io/5um4n7h/codearchify:${{ github.sha }}
+            ghcr.io/5um4n7h/codearchify:latest
+
+      # Scan the locally built image before publishing.
+      - name: Run Trivy Docker image scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: image
+          image-ref: ghcr.io/5um4n7h/codearchify:${{ github.sha }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+
+      # Authenticate only when pushing to master.
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Publish SHA-tagged and latest images.
+      - name: Push Docker image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: |
+          docker push $IMAGE_NAME:${{ github.sha }}
+          docker push $IMAGE_NAME:latest
