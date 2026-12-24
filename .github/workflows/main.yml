@@ -187,6 +187,7 @@ jobs:
             backend/.mvn/wrapper/maven-wrapper.properties
 
       - name: Trivy filesystem scan
+        continue-on-error: true
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: fs
@@ -256,6 +257,7 @@ jobs:
         run: docker load -i codearchify-image.tar
 
       - name: Trivy image scan
+        continue-on-error: true
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: image

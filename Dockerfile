@@ -20,7 +20,9 @@ RUN ./mvnw -B -pl codearchify-api,codearchify-worker -am package -DskipTests
 # Runtime
 FROM eclipse-temurin:25-jre-alpine
 
-RUN apk add --no-cache bash tini
+RUN apk update \
+    && apk upgrade --no-cache \
+    && apk add --no-cache bash tini
 
 WORKDIR /app
 
