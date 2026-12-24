@@ -5,14 +5,14 @@ spring:
     banner-mode: off
 
   neo4j:
-    uri: ${NEO4J_URI:neo4j+s://9f622b18.databases.neo4j.io}
+    uri: ${NEO4J_URI:bolt://localhost:7687}
     authentication:
-      username: ${NEO4J_USERNAME:9f622b18}
-      password: ${NEO4J_PASSWORD:}
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:codearchify123}
 
   data:
     neo4j:
-      database: ${NEO4J_DATABASE:9f622b18}
+      database: ${NEO4J_DATABASE:neo4j}
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}

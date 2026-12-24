@@ -1,0 +1,24 @@
+FROM eclipse-temurin:25-jdk-alpine AS build
+
+WORKDIR /workspace
+COPY backend/pom.xml backend/pom.xml
+COPY backend/mvnw backend/mvnw
+COPY backend/.mvn backend/.mvn
+COPY backend/codearchify-common backend/codearchify-common
+COPY backend/codearchify-api backend/codearchify-api
+COPY backend/codearchify-worker backend/codearchify-worker
+
+WORKDIR /workspace/backend
+RUN chmod +x mvnw
+RUN ./mvnw -B -pl codearchify-worker -am package -DskipTests
+
+FROM eclipse-temurin:25-jre-alpine
+WORKDIR /app
+COPY --from=build /workspace/backend/codearchify-worker/target/codearchify-worker-*.jar app.jar
+
+RUN addgroup -S -g 10001 appgroup \
+    && adduser -S -D -H -u 10001 -G appgroup appuser \
+    && chown -R appuser:appgroup /app
+
+USER 10001:10001
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]

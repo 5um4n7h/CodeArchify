@@ -1,5 +1,7 @@
 HELP.md
 backend/.env
+.env.local
+.env.aura
 target/
 backend/.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
